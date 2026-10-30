@@ -9,6 +9,9 @@ namespace UKPassthrough
     /// <summary>Patches on ULTRAKILL's own code, applied once at load.</summary>
     internal static class Patches
     {
+        /// <summary>Development ({"t":"debug","what":"restartreload","on":1}): the old way, the Sandbox reloaded on V1's restart (round 36).</summary>
+        public static bool ReloadOnRestart { get; set; }
+
         public static void Apply()
         {
             try
@@ -85,12 +88,15 @@ namespace UKPassthrough
             private static void Prefix(SwingCheck2 __instance, EnemyIdentifier enid, out EnemyType? __state)
             {
                 __state = null;
-                if (!Settings.Infighting || enid == null || __instance.eid == null || !enid.TryGetComponent(out StandIn _) || __instance.eid.TryGetComponent(out StandIn _))
+                // another player's stand-in (round 35) whatever the setting: ULTRAKILL's enemies go for players
+                if (enid == null || __instance.eid == null || !enid.TryGetComponent(out StandIn s) || s.Ghost || (!Settings.Infighting && !s.Player) || __instance.eid.TryGetComponent(out StandIn _))
                 {
                     return;
                 }
 
                 Infighting.Swinging = __instance.eid;
+                // what the swing does to V1 (SwingCheck2's own hit on the player), for a player's V1
+                Infighting.AttackOnV1 = __instance.damage * __instance.eid.totalDamageModifier;
                 if (__instance.type == enid.enemyType || EnemyIdentifier.CheckHurtException(__instance.type, enid.enemyType, (ULTRAKILL.Enemy.TargetHandle)null))
                 {
                     __state = __instance.type;
@@ -101,6 +107,7 @@ namespace UKPassthrough
             private static void Postfix(SwingCheck2 __instance, EnemyType? __state)
             {
                 Infighting.Swinging = null;
+                Infighting.AttackOnV1 = 0f;
                 if (__state.HasValue)
                 {
                     __instance.type = __state.Value;
@@ -115,12 +122,15 @@ namespace UKPassthrough
             private static void Prefix(Projectile __instance, Collider other, out EnemyType? __state)
             {
                 __state = null;
-                if (!Settings.Infighting || other == null || __instance.playerBullet || __instance.friendly || other.GetComponentInParent<StandIn>() == null)
+                StandIn s = other != null ? other.GetComponentInParent<StandIn>() : null;
+                if (s == null || s.Ghost || (!Settings.Infighting && !s.Player) || __instance.playerBullet || __instance.friendly)
                 {
                     return;
                 }
 
                 Infighting.Shooting = __instance.safeEnemyType;
+                // what the shot does to V1 (Projectile's own hit on the player), for a player's V1
+                Infighting.AttackOnV1 = __instance.damage;
                 if (__instance.safeEnemyType == EnemyType.Filth || EnemyIdentifier.CheckHurtException(__instance.safeEnemyType, EnemyType.Filth, (ULTRAKILL.Enemy.TargetHandle)null))
                 {
                     __state = __instance.safeEnemyType;
@@ -131,6 +141,7 @@ namespace UKPassthrough
             private static void Postfix(Projectile __instance, EnemyType? __state)
             {
                 Infighting.Shooting = null;
+                Infighting.AttackOnV1 = 0f;
                 if (__state.HasValue)
                 {
                     __instance.safeEnemyType = __state.Value;
@@ -242,9 +253,14 @@ namespace UKPassthrough
         {
             private static void Postfix(Punch __instance, bool firstFrame)
             {
-                if (firstFrame)
+                // Steve's parry punch (round 37) digs nothing: his own swing in Minecraft does
+                if (firstFrame && !SteveParry.Punching)
                 {
                     Arena.Current?.Punches.AfterFirstFrame(__instance);
+                }
+                else if (firstFrame)
+                {
+                    SteveParry.FirstFrame(__instance);
                 }
             }
         }
@@ -256,8 +272,15 @@ namespace UKPassthrough
         [HarmonyPatch(typeof(Punch), "PunchSuccess")]
         private static class FeedbackerUsesMobs
         {
-            private static bool Prefix(Punch __instance, Transform target)
+            private static bool Prefix(Punch __instance, Vector3 point, Transform target)
             {
+                // Steve's parry punch (round 37) lands only on ULTRAKILL's own enemies, and since round 38 quietly (SteveParry.Land)
+                if (SteveParry.Punching)
+                {
+                    SteveParry.Land(__instance, point, target);
+                    return false;
+                }
+
                 return Arena.Current == null || !Arena.Current.Punches.UseMob(__instance, target);
             }
         }
@@ -269,14 +292,14 @@ namespace UKPassthrough
         [HarmonyPatch(typeof(Punch), nameof(Punch.PunchStart))]
         private static class HeldItemNoPunch
         {
-            private static bool Prefix(Punch __instance) => Arena.Current == null || !Arena.Current.Hand.Holds(__instance);
+            private static bool Prefix(Punch __instance) => Arena.Current == null || SteveParry.Punching || !Arena.Current.Hand.Holds(__instance);
         }
 
         /// <summary>The blue arm's jab with a held block (<see cref="Hand.OnSwing"/>) is only a look: none of a punch's hits, and no throw.</summary>
         [HarmonyPatch(typeof(Punch), "ActiveStart")]
         private static class HeldItemJabOnly
         {
-            private static bool Prefix(Punch __instance) => Arena.Current == null || !Arena.Current.Hand.Holds(__instance);
+            private static bool Prefix(Punch __instance) => Arena.Current == null || SteveParry.Punching || !Arena.Current.Hand.Holds(__instance);
         }
 
         /// <summary>The Knuckleblaster's key and the change-arm key empty V1's hand of what it holds from Minecraft (<see cref="Hand.BeforeArmChange"/>).</summary>
@@ -352,14 +375,31 @@ namespace UKPassthrough
             }
         }
 
-        /// <summary>V1 coming back after dying goes to Minecraft's respawn point (<see cref="Arena.OnV1Restarted"/>).</summary>
+        /// <summary>
+        /// V1 coming back after dying goes to Minecraft's respawn point (<see cref="Arena.OnV1Restarted"/>). It comes back from the Sandbox's
+        /// own checkpoint, as ULTRAKILL's Sandbox does once it has been cleared or loaded (SandboxSaver.Clear makes it the current one):
+        /// with no current checkpoint, StatsManager.Restart reloads the whole Sandbox, and every ULTRAKILL enemy went with it (round 36, the
+        /// user's report: "if that player dies the enemy will disappear even if the other player is fighting the enemy"). The checkpoint is
+        /// never touched here (the Sandbox's level is switched off), so it never became the current one.
+        /// </summary>
         [HarmonyPatch(typeof(StatsManager), nameof(StatsManager.Restart))]
         private static class RespawnAtMinecraftsSpawn
         {
-            private static void Prefix(out bool __state)
+            private static void Prefix(StatsManager __instance, out bool __state)
             {
                 NewMovement player = MonoSingleton<NewMovement>.Instance;
                 __state = player != null && (player.dead || player.hp <= 0);
+                DefaultSandboxCheckpoint sandbox = MonoSingleton<DefaultSandboxCheckpoint>.Instance;
+                if (__state && !ReloadOnRestart && sandbox != null && sandbox.checkpoint != null && sandbox.checkpoint.newRooms.Count > 0
+                    && (__instance.currentCheckPoint == null || __instance.currentCheckPoint == sandbox.checkpoint) && Arena.Current != null && Arena.Current.InSandbox)
+                {
+                    __instance.currentCheckPoint = sandbox.checkpoint;
+                    // the checkpoint's restart puts the blood stains back as they were when it was last activated, which it never was here:
+                    // their bookkeeping broke, and every stain after it threw in BloodstainParent.RemoveStain (the first run of demo 52). Saved
+                    // now, the blood stays as it lies, as Minecraft keeps what happened where V1 died.
+                    MonoSingleton<BloodsplatterManager>.Instance?.SaveBloodstains();
+                    Plugin.Log.LogInfo("restart: from the Sandbox's checkpoint (ULTRAKILL's enemies and the blood stay), not a reload of the Sandbox");
+                }
             }
 
             private static void Postfix(bool __state)
@@ -418,7 +458,7 @@ namespace UKPassthrough
         [HarmonyPatch(typeof(NewMovement), nameof(NewMovement.GetHurt))]
         private static class TotemOfUndying
         {
-            private static bool Prefix(NewMovement __instance, ref int damage, bool invincible, bool ignoreInvincibility)
+            private static bool Prefix(NewMovement __instance, ref int damage, bool invincible, bool explosion, bool ignoreInvincibility)
             {
                 if (Arena.VoidDeath)
                 {
@@ -431,8 +471,125 @@ namespace UKPassthrough
                     return false;
                 }
 
+                // while Steve has the controls V1 waits at his feet, standing in for him: the hurt is Steve's, in Minecraft (round 37; until then
+                // nothing hurt V1 there, and ULTRAKILL's enemies left it alone)
+                if (Arena.Current != null && !Arena.Current.V1Mode)
+                {
+                    Arena.Current.SteveHurt(damage, explosion);
+                    return false;
+                }
+
                 Arena.Current?.Rules.BeforeHurt(__instance, ref damage, invincible, ignoreInvincibility);
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// The coin's ricochet and punched coins (round 36, the user's request: "whether your coin will track to the other players, or only
+        /// mobs and enemies"): another player's stand-in is left out of what a coin looks for when the Coins Hit Players setting is off,
+        /// and always where V1's hits can't hurt that player (no PvP between them), so a coin isn't spent on someone it can't hurt. The
+        /// coin's own queries are wrapped as it starts.
+        /// </summary>
+        [HarmonyPatch(typeof(Coin), "Start")]
+        private static class CoinsAndPlayers
+        {
+            private static readonly AccessTools.FieldRef<Coin, ULTRAKILL.Enemy.VisionQuery> EnemyQuery = AccessTools.FieldRefAccess<Coin, ULTRAKILL.Enemy.VisionQuery>("enemyQuery");
+            private static readonly AccessTools.FieldRef<Coin, ULTRAKILL.Enemy.VisionQuery> PunchQuery = AccessTools.FieldRefAccess<Coin, ULTRAKILL.Enemy.VisionQuery>("punchEnemyQuery");
+
+            private static void Postfix(Coin __instance)
+            {
+                Wrap(EnemyQuery(__instance));
+                Wrap(PunchQuery(__instance));
+            }
+
+            private static void Wrap(ULTRAKILL.Enemy.VisionQuery query)
+            {
+                if (query == null || query.predicate == null)
+                {
+                    return;
+                }
+
+                ULTRAKILL.Enemy.VisionQuery.TargetPredicate own = query.predicate;
+                query.predicate = t => own(t) && !Skipped(t.target);
+            }
+
+            private static bool Skipped(ULTRAKILL.Enemy.ITarget target)
+            {
+                StandIn s = target as StandIn ?? (target?.EID != null ? target.EID.GetComponent<StandIn>() : null);
+                return s != null && s.Player && (s.NoPvp || !Settings.CoinsAtPlayers);
+            }
+        }
+
+        /// <summary>
+        /// The V1 waiting at Steve's feet (round 37) makes no sound of its own: moved there every frame, it landed again and again, and the user
+        /// heard V1's footsteps for Steve's.
+        /// </summary>
+        [HarmonyPatch(typeof(PlayerFootsteps), nameof(PlayerFootsteps.Footstep))]
+        private static class NoV1FootstepsForSteve
+        {
+            private static bool Prefix() => !SilencedForSteve(ref silencedSteps);
+        }
+
+        [HarmonyPatch(typeof(NewMovement), "CheckLanding")]
+        private static class NoV1LandingForSteve
+        {
+            private static bool Prefix() => !SilencedForSteve(ref silencedLandings);
+        }
+
+        /// <summary>Development ({"t":"debug","what":"stevesounds"}): how many of V1's footsteps and landings were left out for Steve.</summary>
+        private static int silencedSteps;
+        private static int silencedLandings;
+
+        public static string TakeSilenced()
+        {
+            string s = "steve: " + silencedSteps + " of V1's footsteps left out, " + silencedLandings + " of its landing checks (one a frame) skipped";
+            silencedSteps = 0;
+            silencedLandings = 0;
+            return s;
+        }
+
+        private static bool SilencedForSteve(ref int count)
+        {
+            if (Arena.Current == null || Arena.Current.V1Mode)
+            {
+                return false;
+            }
+
+            count++;
+            return true;
+        }
+
+        /// <summary>
+        /// A body that goes limp while V1 mode is off passes through the unseen V1 standing in for Steve (round 38, the user: "when the enemies
+        /// are killed by minecraft steve their ragdolls dont get launched quite as far"). That V1 is frozen and put at Steve's feet every
+        /// frame, so a body falling against it, or one it's put into, is pushed out by something that doesn't give: demo 56 measured a
+        /// Filth killed beside Steve flying 14 blocks up whatever the blow's push. Living enemies still meet it (their bites must).
+        /// </summary>
+        [HarmonyPatch(typeof(Enemy), nameof(Enemy.GoLimp), typeof(bool))]
+        private static class BodiesPassSteve
+        {
+            private static void Postfix(Enemy __instance)
+            {
+                if (Arena.Current != null && !Arena.Current.V1Mode)
+                {
+                    Infighting.PassV1(__instance.gameObject);
+                }
+            }
+        }
+
+        /// <summary>A parry while Steve has the controls is his (<see cref="SteveParry"/>): Minecraft heals him.</summary>
+        [HarmonyPatch(typeof(NewMovement), nameof(NewMovement.Parry))]
+        private static class SteveParried
+        {
+            private static void Prefix() => SteveParry.Parrying = true;
+
+            private static void Postfix()
+            {
+                SteveParry.Parrying = false;
+                if (Arena.Current != null && !Arena.Current.V1Mode)
+                {
+                    SteveParry.Parried(Arena.Current.Link);
+                }
             }
         }
 
@@ -440,7 +597,7 @@ namespace UKPassthrough
         [HarmonyPatch(typeof(NewMovement), nameof(NewMovement.ForceAntiHP))]
         private static class NoHardDamageInCreative
         {
-            private static bool Prefix() => Arena.Current == null || !Arena.Current.Infighting.Creative;
+            private static bool Prefix() => Arena.Current == null || (!Arena.Current.Infighting.Creative && Arena.Current.V1Mode);
         }
 
         /// <summary>ULTRAKILL's explosions break Minecraft's blocks (<see cref="Explosions"/>).</summary>
@@ -450,6 +607,43 @@ namespace UKPassthrough
             private static void Postfix(Explosion __instance)
             {
                 Arena.Current?.Explosions.OnExplosion(__instance);
+                SharedShots.Exploded(__instance);
+            }
+        }
+
+        /// <summary>Projectiles of every kind as they start, for the other players (<see cref="SharedShots"/>, round 35c).</summary>
+        [HarmonyPatch]
+        private static class ShareProjectiles
+        {
+            private static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+            {
+                foreach (System.Type t in new[] { typeof(Projectile), typeof(Nail), typeof(Grenade), typeof(Cannonball), typeof(Coin), typeof(Harpoon), typeof(Chainsaw) })
+                {
+                    System.Reflection.MethodBase start = AccessTools.Method(t, "Start");
+                    if (start != null)
+                    {
+                        yield return start;
+                    }
+                    else
+                    {
+                        Plugin.Log.LogWarning("patches: " + t.Name + ".Start wasn't found (ULTRAKILL changed?): the other players don't see those");
+                    }
+                }
+            }
+
+            private static void Postfix(Component __instance, System.Reflection.MethodBase __originalMethod)
+            {
+                SharedShots.Spawned(__instance, __originalMethod.DeclaringType.Name);
+            }
+        }
+
+        /// <summary>Beams as they're drawn, for the other players (<see cref="SharedShots"/>, round 35c).</summary>
+        [HarmonyPatch(typeof(RevolverBeam), "Start")]
+        private static class ShareBeams
+        {
+            private static void Postfix(RevolverBeam __instance)
+            {
+                SharedShots.Beam(__instance);
             }
         }
 

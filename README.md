@@ -14,13 +14,19 @@ weapons, the arms and the HUD. Minecraft supplies the world, the blocks and the 
   The Jackhammer mines, and the Knuckleblaster digs.
 - **Minecraft items in V1's blue hand:** Tab opens the inventory. Place blocks, swing swords, mine, eat and draw bows.
 - **ULTRAKILL's own enemies:** in creative, the Sandbox arm (key 6) spawns them, and they fight Minecraft's mobs.
+- **Play as Steve and still fight them** (F7): ULTRAKILL's enemies come for Steve and hurt him (armour and shields
+  count), any sword, axe or arrow hurts them, and a left click with anything parries their attacks and shots, with two
+  hearts back. The view bobs as in Minecraft, and V1's sounds stay quiet.
 - **Third person** (F5), with V1's animated body.
 - **A settings menu** in Minecraft's pause menu: Progression Mode (earn P from experience and buy your guns), a
   Balance page, Safe Building, Potato Mode and more.
+- **Online multiplayer** (new in 0.2.0): play on one world with friends, through Open to LAN, Essential's invites,
+  e4mc or a Fabric server. Everyone sees the others as V1, ULTRAKILL's weapons hurt other players where PvP is on, and
+  mobs, blocks, explosions and ULTRAKILL's own enemies are shared. See [Playing together](#playing-together-multiplayer).
 - **Cybergrind Mode** if you want the cybergrind mode in minecraft, check out somegoodstew's cybergrind mod here! :https://github.com/somegoodstew/Cybergrind-mod
 
-> Status: **0.1.3, an early release.** It's played and tested, but expect bugs. Please report them (see
-> [Reporting a bug](#reporting-a-bug)).
+> Status: **0.2.0, an early release.** It's played and tested, but expect bugs, especially in multiplayer, which is
+> new. Please report them (see [Reporting a bug](#reporting-a-bug)).
 
 ## What you need
 
@@ -31,8 +37,8 @@ weapons, the arms and the HUD. Minecraft supplies the world, the blocks and the 
 - **An ULTRAKILL save that has finished the tutorial and has the Revolver**, the first pistol. Without it, the mod
   doesn't work properly. See the start of [Part 2](#part-2-ultrakill).
 - A PC that can run both games at once: see [PC specs](#pc-specs) below.
-- **Single-player only.** The two games talk to each other only on your own PC (address 127.0.0.1); nothing goes
-  over the internet.
+- The two games talk to each other only on your own PC (address 127.0.0.1). In multiplayer, everyone runs their own
+  ULTRAKILL beside their own Minecraft, and only Minecraft talks to the other players.
 
 Both games are needed because nothing from them is included here. A game update can break the mod until it's
 updated too. I can not officially support cracked versions of Minecraft and ULTRAKILL, and I do not know if the mod will
@@ -177,7 +183,7 @@ ULTRAKILL. Besides those:
 
 | key | does |
 |---|---|
-| **F7** | switches between V1 and plain Steve. Steve has Minecraft's own controls, and V1 waits until you switch back. |
+| **F7** | switches between V1 and plain Steve. Steve has Minecraft's own controls and still sees ULTRAKILL's enemies, blood and other players' V1s. ULTRAKILL's enemies attack Steve, his weapons hurt them, and a **left click** parries them. V1 waits until you switch back. |
 | **F5** | first person, third person behind V1, third person in front of V1 |
 | **Tab** | opens the inventory. Click an item to put it in V1's blue hand. Hold the click and drag to move an item. |
 | **Feedbacker punch** (F unless you changed it), with something in V1's hand | uses it: places a block, swings a sword, mines while held, eats, draws a bow |
@@ -206,15 +212,81 @@ Esc, then **ULTRAKILL x Minecraft Settings**:
   shattering or gasoline fire. Punches and the Jackhammer still mine them.
 - **Balance...**: P per experience point, gun prices, each explosion's size and the toughest blocks it breaks,
   slams, digging, the Jackhammer's pickaxe level, parry damage, knockback and mob reach.
+- **PvP** (off to begin with) and **Coins Hit Players** (on to begin with), under Multiplayer: see
+  [Playing together](#playing-together-multiplayer).
+- **Picture Sync** (on to begin with): Minecraft's world moves together with ULTRAKILL's picture, so ULTRAKILL's
+  enemies and blood stains stay in place on it. Off, the world turns a moment sooner when ULTRAKILL runs slowly, but
+  they slide around a little.
 - Blood stains, volume, mouse sensitivity, field of view, the third-person camera, enemy size, damage both ways,
   and more.
 - **Reset to Default** puts everything back.
 
+## Playing together (multiplayer)
+
+Everyone who plays needs **everything from [What you need](#what-you-need) and the same version of this mod** (both
+files). Everyone plays as their own V1 with their own ULTRAKILL; someone without ULTRAKILL running plays as Steve.
+Someone without the mod (or without Fabric) usually can't join a world that has it.
+
+**Hosting your own world** (your PC runs the world while you play in it):
+
+- **With Essential:** put the [Essential mod](https://essential.gg) (its Fabric file for 26.3) in the same `mods` folder
+  as this mod, open your world, and use Essential's **Invite Friends** (or **Host World**). Your friends, with Essential
+  too, join from Essential's friends list or the invite.
+- **With e4mc:** put [e4mc](https://modrinth.com/mod/e4mc) (a version for 26.3) in the same `mods` folder, open your
+  world, press **Esc**, **Open to LAN**, **Start LAN World**. e4mc writes an address in the chat (click it to copy it).
+  Your friends add it in **Multiplayer**, **Add Server** (or **Direct Connection**) and join. Only the host needs e4mc.
+- **On the same home network:** **Esc**, **Open to LAN**, **Start LAN World**; the others find it in **Multiplayer**.
+
+**A server:** put this mod's jar and Fabric API in the `mods` folder of a Fabric server for 26.3. The server doesn't
+need ULTRAKILL.
+
+What happens in a shared world:
+
+- **You see each other as V1**, with V1's own body: running, sliding, dashing, jumping, aiming and holding their
+  weapon. A friend who switches to Steve (F7) is drawn as Steve. While you're Steve yourself, you still see what
+  ULTRAKILL has: your friends as V1, ULTRAKILL's enemies, shots, explosions and blood.
+- **PvP is a setting:** players can hurt each other only while **both** have **PvP** on (ULTRAKILL x Minecraft
+  Settings, Multiplayer; it starts off), and Minecraft's own `pvp` game rule and teams allow it. That counts for
+  everything: ULTRAKILL's weapons, swords, arrows. A revolver shot takes about a tenth of a V1's health. The Whiplash
+  pulls you to another player. Without PvP between you, your shots stop on them without hurting them.
+  ULTRAKILL's enemies and Minecraft's mobs hurt everyone either way.
+- **Coins Hit Players** (on to begin with): a shot coin can bounce to another player you have PvP with. Turn it off
+  and coins only go for mobs and ULTRAKILL's enemies.
+- **ULTRAKILL's own enemies are shared:** everyone playing as V1 sees the enemies anyone spawns with the Sandbox arm,
+  and everyone's weapons hurt them (the kill and its style points go to whoever lands the hit). An enemy goes for the
+  nearest player playing as V1, or for the last player who shot it, once it has finished the attack it's in.
+  When V1 dies and comes back, its enemies stay. If you come back (or walk) far away from an enemy a friend is
+  fighting, or you leave the game, it carries on in your friend's game instead, with the health it had.
+- **Shots and explosions are shared:** you see your friends' bullets, beams, nails, sawblades, magnets, coins, rockets,
+  cannonballs and explosions, and their ULTRAKILL enemies' shots, flying where they really are. What you see of
+  someone else's is only for show: the damage is all done in the game of whoever fired it.
+- **Mobs, blocks and explosions are shared:** a mob goes for whoever is nearest, your rockets break blocks for
+  everyone, and a mob anyone kills drops its loot for everyone.
+- When a V1 dies, everyone reads how in the chat, and its items drop as a player's do.
+- **Progression Mode** keeps each player's own P and weapons in the world.
+- ULTRAKILL's **impact frames** (a parry, the Jackhammer) and the **game speed assist** only freeze or slow the world
+  while you're the only one in it. With others there, only your own picture stops for a moment.
+- **Safe Building** and the settings for explosions on blocks: on a world you host, your own settings decide what
+  everyone's explosions break; everyone's own damage and balance settings count for their own V1.
+
 ## Known issues
 
+- Multiplayer is new: tested with Minecraft's own Open to LAN and two players on one PC, not yet with Essential or
+  e4mc themselves (they use Open to LAN's way of opening a world, so they should work the same).
+- In multiplayer, another player's ULTRAKILL enemies are copies: you see them move, animate and shoot, but not limbs
+  they lose, or their bodies once dead (you still feel their hits).
+  A friend's enemies go for you only while your friend's ULTRAKILL has you in sight, about 48 blocks.
+- In multiplayer, gasoline on a mob only looks oily to the player who sprayed it, and other players' gasoline sprays,
+  Whiplash chains and hit sparks aren't shown. Their shots show up a moment late (a tenth of a second or so, plus
+  the connection's delay), and you can't parry a friend's enemies' shots (only the game they came from can).
 - ULTRAKILL's colour effects (colour palette, dithering, vignette) don't show in the picture.
-- When you turn fast, ULTRAKILL's shots and effects can trail a little behind the world.
+- Minecraft's world moves together with ULTRAKILL's picture, so ULTRAKILL's enemies and blood stay in place on it.
+  When ULTRAKILL runs at a low frame rate, that makes turning a moment slower to show (about 60 ms at 30 frames a
+  second). If you'd rather have that back and don't mind things sliding a little, turn off **Picture Sync** in
+  ULTRAKILL x Minecraft Settings.
 - Mob hitboxes are boxes, so a cow's or a spider's "head" is on its back.
+- As Steve, a left click parries only what's about two blocks in front of you (V1's punch reach), and not a friend's
+  enemies' shots.
 - Not supported yet: the Elytra, riding (boats, horses, minecarts) and shields.
 - Safe Building doesn't follow blocks moved by pistons, or placed sand and gravel that falls. Blocks placed with
   commands (`/setblock`, `/fill`) aren't protected.
@@ -248,6 +320,9 @@ Esc, then **ULTRAKILL x Minecraft Settings**:
   once with the plugin.
 - **It runs slowly.** Check the [PC specs](#pc-specs), turn on Potato Mode (or Super Potato Mode) in the settings menu, and
   lower Minecraft's render distance.
+- **In multiplayer, the corner line says "this server hasn't the mod"** and you're Steve: the world or server you joined
+  doesn't have this mod, so V1 can't play there. **"the server's mod is another version"**: everyone needs the same
+  version of both files.
 
 ### Reporting a bug
 

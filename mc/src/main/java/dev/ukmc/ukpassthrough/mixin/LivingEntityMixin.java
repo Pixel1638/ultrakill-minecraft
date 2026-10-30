@@ -1,12 +1,15 @@
 package dev.ukmc.ukpassthrough.mixin;
 
 import dev.ukmc.ukpassthrough.UKPassthrough;
+import dev.ukmc.ukpassthrough.server.ServerHits;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -47,34 +50,42 @@ abstract class LivingEntityMixin {
 		LivingEntity self = (LivingEntity) (Object) this;
 		float boostedBefore = this.ukpassthrough$beforeBoost;
 		this.ukpassthrough$beforeBoost = -1.0F;
-		UKPassthrough.V1Boost boost = UKPassthrough.v1Boost;
-		if (boostedBefore >= 0.0F && boost != null && cir.getReturnValue()) {
-			boost.boosted(self, Math.max(0.0F, boostedBefore - self.getHealth() - self.getAbsorptionAmount()), self.isDeadOrDying());
+		// the projectile belongs to the player whose V1 boosted it (the parry made it so)
+		if (boostedBefore >= 0.0F && cir.getReturnValue() && source.getEntity() instanceof ServerPlayer booster) {
+			ServerHits.boosted(booster, self, Math.max(0.0F, boostedBefore - self.getHealth() - self.getAbsorptionAmount()), self.isDeadOrDying());
 		}
 
 		float before = this.ukpassthrough$beforeStrike;
 		this.ukpassthrough$beforeStrike = -1.0F;
 		Player striking = UKPassthrough.striking;
-		UKPassthrough.V1Strike strike = UKPassthrough.v1Strike;
-		if (before < 0.0F || striking == null || strike == null || !cir.getReturnValue()) {
+		if (before < 0.0F || !(striking instanceof ServerPlayer player) || !cir.getReturnValue()) {
 			return;
 		}
 
-		strike.struck(self, Math.max(0.0F, before - self.getHealth() - self.getAbsorptionAmount()), self.isDeadOrDying(), striking.getMainHandItem());
+		ServerHits.struck(player, self, Math.max(0.0F, before - self.getHealth() - self.getAbsorptionAmount()), self.isDeadOrDying(), striking.getMainHandItem());
+	}
+
+	/**
+	 * V1 doesn't breathe (round 35, the user's report: the drowning sound played when V1 had been under water a while): the player's air
+	 * doesn't run down while V1 drives, so there's no drowning hurt, its sound or bubbles. On the client it answers for its own player.
+	 */
+	@Inject(method = "canBreatheUnderwater", at = @At("HEAD"), cancellable = true)
+	private void ukpassthrough$v1Breathes(final CallbackInfoReturnable<Boolean> cir) {
+		if (V1Players.driving((LivingEntity) (Object) this)) {
+			cir.setReturnValue(true);
+		}
 	}
 
 	@Inject(method = "heal", at = @At("HEAD"))
 	private void ukpassthrough$healV1(final float amount, final CallbackInfo ci) {
-		UKPassthrough.V1Heal heal = UKPassthrough.v1Heal;
-		if (UKPassthrough.v1Driving && amount > 0.0F && heal != null && (Object) this instanceof ServerPlayer player && player.isAlive()) {
-			heal.heal(amount);
+		if (amount > 0.0F && (Object) this instanceof ServerPlayer player && V1Players.driving(player) && player.isAlive()) {
+			ServerHits.healV1(player, amount);
 		}
 	}
 
 	@Inject(method = "knockback(DDDLnet/minecraft/world/damagesource/DamageSource;FZ)V", at = @At("HEAD"))
 	private void ukpassthrough$knockV1(final double strength, final double x, final double z, final DamageSource source, final float unused, final boolean alsoUnused, final CallbackInfo ci) {
-		UKPassthrough.V1Push push = UKPassthrough.v1Push;
-		if (!UKPassthrough.v1Driving || push == null || !((Object) this instanceof ServerPlayer player)) {
+		if (!((Object) this instanceof ServerPlayer player) || !V1Players.driving(player) || ServerHits.weaponHit) {
 			return;
 		}
 
@@ -85,6 +96,6 @@ abstract class LivingEntityMixin {
 		}
 
 		// (x, z) points from the player towards what hit it; the push goes the other way
-		push.push(-x / length * s, Math.min(0.4, s), -z / length * s, source == null ? "knockback" : "knockback (" + source.typeHolder().getRegisteredName() + ")");
+		ServerHits.pushV1(player, new Vec3(-x / length * s, Math.min(0.4, s), -z / length * s), source == null ? "knockback" : "knockback (" + source.typeHolder().getRegisteredName() + ")");
 	}
 }

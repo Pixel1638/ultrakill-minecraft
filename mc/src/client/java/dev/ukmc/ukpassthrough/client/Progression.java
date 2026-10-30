@@ -1,38 +1,28 @@
 package dev.ukmc.ukpassthrough.client;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
 import dev.ukmc.ukpassthrough.UKPassthrough;
-import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * Progression Mode (round 28, the user's request: "when this is on, all guns will be taken away and your ultrakill P will be reset to 0
  * (only in the mod). and then, from this point on, when you pickup minecraft exp it will turn into ultrakill p"). Asked, the user chose:
  * progress kept per world, experience becoming P only (not Minecraft experience), a weapon's alternate free once its three variants
- * are owned, and the arms kept. Each world's progress (its P and the weapons bought) is kept in {@code ukpassthrough_progression.json}
- * in that world's folder; the first time the mode is on in a world it starts there from nothing. ULTRAKILL gets it as
- * {"t":"progress","on":bool,"p":P,"gear":[...],"spent":n} (uk/src/Progression.cs): its guns are only the ones bought, its terminal
- * shows this P and sells for it, and each sale comes back as {"t":"spend","cost":P,"gear":name}, counted ("spent") so ULTRAKILL knows
- * which of its own it can forget. Experience orbs' points (after Mending) become P while the mode is on: {@link #P_PER_XP} each, or as
- * the balance settings say (round 30).
- * Client thread, unless said otherwise.
+ * are owned, and the arms kept. The world keeps each player's progress (its P and the weapons bought) on the server (round 34:
+ * server.ServerProgression, per player); the first time the mode is on in a world it starts there from nothing. The client says whether
+ * the mode is on (ServerLink's "state"), and the server sends the progress back whenever it changes ({"t":"progress","p","gear","gain",
+ * "ack"}). ULTRAKILL gets it as {"t":"progress","on":bool,"p":P,"gear":[...],"spent":n} (uk/src/Progression.cs): its guns are only the
+ * ones bought, its terminal shows this P and sells for it, and each sale comes back as {"t":"spend","cost":P,"gear":name}, which goes
+ * to the server numbered; "spent" counts the sales on this ULTRAKILL connection the server has taken in, so ULTRAKILL knows which of its
+ * own it can forget. Experience orbs' points (after Mending) become P while the mode is on: {@link #P_PER_XP} each, or as the balance
+ * settings say (round 30). Client thread, unless said otherwise.
  */
 final class Progression {
 	/**
@@ -41,116 +31,73 @@ final class Progression {
 	 * of fighting and mining (an Ender Dragon's 12,000 points would buy it all).
 	 */
 	static final int P_PER_XP = 200;
-	private static final String FILE = "ukpassthrough_progression.json";
-	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-	/** Saved this long after the last change (experience comes in many small orbs). */
-	private static final long SAVE_AFTER_NANOS = 1_000_000_000L;
 
-	/** One world's progress: its P and the weapons bought (ULTRAKILL's gear names, "rev0" to "rock2"). */
-	static final class State {
-		long p;
-		List<String> gear = new ArrayList<>();
-	}
-
-	/** The server thread (experience) and the link thread (sales) change the progress too. */
+	/** The server thread (sales) and the link thread change these too. */
 	private static final Object LOCK = new Object();
-	private static Path file;
-	/** The open world's progress, or null while Progression Mode hasn't run in it. */
-	private static State state;
-	private static boolean dirty;
-	private static long changedAt;
+	/** This world's progress as the server last sent it, or null until it has (or while the mode is off). */
+	private static long p;
+	private static List<String> gear;
+	/** The sales sent to the server (numbered from 1 for as long as the game runs), and the last one it took in. */
+	private static int spendSeq;
+	private static int acked;
+	/** {@link #spendSeq} when ULTRAKILL last connected: its "spent" counts from there. */
+	private static int spendSeqAtConnect;
 	private static boolean sendPending;
 	private static int sentGeneration = -1;
 	private static boolean sentOn;
-	/** ULTRAKILL's sales applied on this connection. */
-	private static int spent;
+	private static ClientPacketListener connection;
 	/** P from experience not shown yet. */
 	private static long gained;
 
 	private Progression() {
 	}
 
-	/** At start-up: orbs' experience comes here first; the world's progress is saved as the world closes. */
-	static void register() {
-		UKPassthrough.xpPickup = Progression::take;
-		// Save and Quit, or the game closed with a world open: saved now, not a second later (the client may not tick again before it ends;
-		// round 29b, the user's "make sure progression mode data saves in the world")
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
-			if (save()) {
-				UKPassthrough.LOG.info("progression: this world's progress saved as it closes");
-			}
-		});
-	}
-
-	/** Server thread: an orb's points (after Mending), taken as P while the mode is on in this world. */
-	private static boolean take(final int points) {
-		if (!ModSettings.get().progression) {
-			return false;
-		}
-
+	/** From the server: this player's progress in this world. */
+	static void onProgress(final JsonObject m) {
 		synchronized (LOCK) {
-			if (state == null) {
-				return false;
-			}
-
-			long p = (long) points * Math.max(0, ModSettings.get().pPerXp);
-			state.p += p;
-			gained += p;
-			changed();
+			p = m.get("p").getAsLong();
+			gear = new ArrayList<>();
+			m.getAsJsonArray("gear").forEach(e -> gear.add(e.getAsString()));
+			gained += m.has("gain") ? m.get("gain").getAsLong() : 0L;
+			acked = m.has("ack") ? m.get("ack").getAsInt() : acked;
+			sendPending = true;
 		}
-
-		return true;
 	}
 
 	/** From the link thread: {"t":"spend","cost":P,"gear":name}, a weapon bought at ULTRAKILL's terminal. */
 	static void onSpend(final JsonObject m) {
-		long cost = m.has("cost") ? m.get("cost").getAsLong() : 0L;
-		String gear = m.has("gear") && !m.get("gear").isJsonNull() ? m.get("gear").getAsString() : null;
+		JsonObject out = m.deepCopy();
 		synchronized (LOCK) {
-			spent++;
-			if (state != null) {
-				state.p = Math.max(0L, state.p - Math.max(0L, cost));
-				if (gear != null && !state.gear.contains(gear)) {
-					state.gear.add(gear);
-				}
-
-				changed();
-			}
+			out.addProperty("seq", ++spendSeq);
 		}
 
-		UKPassthrough.LOG.info("progression: {} bought at ULTRAKILL's terminal for {} P", gear, cost);
+		ServerLink.send(out);
+		UKPassthrough.LOG.info("progression: {} bought at ULTRAKILL's terminal for {} P", m.has("gear") ? m.get("gear") : "?", m.has("cost") ? m.get("cost") : "?");
 	}
 
-	/** Whether the open world's progress is in use (the mode on, and the world's progress there). */
+	/** Whether the world's progress is in use (the mode on, and the server sent it). */
 	static boolean active() {
 		synchronized (LOCK) {
-			return ModSettings.get().progression && state != null;
+			return ModSettings.get().progression && gear != null;
 		}
 	}
 
-	/** The open world's P, for the menu and /uk (0 without progress). */
+	/** This world's P, for the menu and /uk (0 without progress). */
 	static long p() {
 		synchronized (LOCK) {
-			return state == null ? 0L : state.p;
+			return gear == null ? 0L : p;
 		}
 	}
 
-	/** Every client tick: the open world's progress loaded or started, sent to ULTRAKILL when it changes, saved once it settles. */
+	/** Every client tick: the progress sent to ULTRAKILL when it changes, and P gained shown. */
 	static void tick(final Minecraft minecraft) {
-		IntegratedServer server = minecraft.getSingleplayerServer();
-		Path now = server != null && minecraft.level != null ? server.getWorldPath(LevelResource.ROOT).resolve(FILE) : null;
-		if (!Objects.equals(now, file)) {
-			save();
-			load(now);
-		}
-
 		boolean on = ModSettings.get().progression;
 		synchronized (LOCK) {
-			if (on && file != null && state == null) {
-				// the first time in this world: no guns, no P
-				state = new State();
-				changed();
-				UKPassthrough.LOG.info("progression: started in this world (no guns, 0 P)");
+			if (minecraft.getConnection() != connection || !on) {
+				// another world, or the mode off: the server sends the progress (again) once the mode is on there
+				connection = minecraft.getConnection();
+				gear = null;
+				gained = 0L;
 			}
 		}
 
@@ -159,7 +106,7 @@ final class Progression {
 		if (connected && link.generation() != sentGeneration) {
 			sentGeneration = link.generation();
 			synchronized (LOCK) {
-				spent = 0;
+				spendSeqAtConnect = spendSeq;
 			}
 
 			sendPending = true;
@@ -182,10 +129,6 @@ final class Progression {
 			minecraft.player.sendOverlayMessage(Component.literal(String.format(Locale.ROOT, "+%,d ", shown)).append(Component.literal("P").withStyle(ChatFormatting.RED))
 				.append(Component.literal(String.format(Locale.ROOT, "  (%,d P)", p())).withStyle(ChatFormatting.GRAY)));
 		}
-
-		if (dirty && System.nanoTime() - changedAt > SAVE_AFTER_NANOS) {
-			save();
-		}
 	}
 
 	private static JsonObject message(final boolean active) {
@@ -193,95 +136,23 @@ final class Progression {
 		m.addProperty("on", active);
 		synchronized (LOCK) {
 			if (active) {
-				m.addProperty("p", state.p);
-				JsonArray gear = new JsonArray();
-				state.gear.forEach(gear::add);
-				m.add("gear", gear);
+				m.addProperty("p", p);
+				JsonArray g = new JsonArray();
+				gear.forEach(g::add);
+				m.add("gear", g);
 			}
 
-			m.addProperty("spent", spent);
+			m.addProperty("spent", Math.max(0, acked - spendSeqAtConnect));
 		}
 
 		return m;
 	}
 
-	/** Development (the dev demo): this world's progress forgotten, its file deleted, so the mode starts here anew. */
+	/** Development (the dev demo): this world's progress forgotten on the server, so the mode starts here anew. */
 	static void forget() {
-		Path path;
+		ServerLink.send(UkLink.type("progforget"));
 		synchronized (LOCK) {
-			path = file;
-			state = null;
-			dirty = false;
 			sendPending = true;
-		}
-
-		try {
-			if (path != null) {
-				Files.deleteIfExists(path);
-			}
-		} catch (IOException e) {
-			UKPassthrough.LOG.warn("couldn't delete {}: {}", path, e.toString());
-		}
-	}
-
-	/** Under the lock: to be saved and sent. */
-	private static void changed() {
-		dirty = true;
-		changedAt = System.nanoTime();
-		sendPending = true;
-	}
-
-	private static void load(final Path path) {
-		State loaded = null;
-		if (path != null && Files.isRegularFile(path)) {
-			try (Reader r = Files.newBufferedReader(path)) {
-				loaded = GSON.fromJson(r, State.class);
-				if (loaded != null && loaded.gear == null) {
-					loaded.gear = new ArrayList<>();
-				}
-			} catch (IOException | JsonParseException e) {
-				UKPassthrough.LOG.warn("couldn't read {} ({}): this world's progression starts again", path, e.toString());
-			}
-		}
-
-		synchronized (LOCK) {
-			file = path;
-			state = loaded;
-			dirty = false;
-			gained = 0L;
-			sendPending = true;
-		}
-
-		if (loaded != null) {
-			UKPassthrough.LOG.info("progression: this world's progress loaded ({} P, bought {})", loaded.p, loaded.gear);
-		}
-	}
-
-	/** The progress to its file if it changed (true when written). Client thread, or the server thread as the world closes. */
-	private static boolean save() {
-		Path path;
-		String json;
-		synchronized (LOCK) {
-			if (!dirty || file == null || state == null) {
-				return false;
-			}
-
-			dirty = false;
-			path = file;
-			json = GSON.toJson(state);
-		}
-
-		try {
-			Path tmp = path.resolveSibling(path.getFileName() + ".tmp");
-			try (Writer w = Files.newBufferedWriter(tmp)) {
-				w.write(json);
-			}
-
-			Files.move(tmp, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-			return true;
-		} catch (IOException e) {
-			UKPassthrough.LOG.warn("couldn't save {}: {}", path, e.toString());
-			return false;
 		}
 	}
 }

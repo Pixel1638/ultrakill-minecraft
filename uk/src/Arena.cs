@@ -62,6 +62,13 @@ namespace UKPassthrough
         private int moveId;
         /// <summary>V1 drives Minecraft's player this frame (set in <see cref="Update"/>, read just before rendering).</summary>
         private bool driving;
+        /// <summary>V1 mode is off and Minecraft sends its camera: the picture is drawn from Steve's (round 36, <see cref="SteveView"/>).</summary>
+        private bool steveView;
+        /// <summary>Steve's damage from ULTRAKILL's enemies not sent yet (<see cref="SteveHurt"/>), from whom, and when the next may go.</summary>
+        private int steveDamage;
+        private int steveBy;
+        private bool steveExplosion;
+        private float nextSteveHurt;
         /// <summary>What Minecraft was last told about ULTRAKILL's menus wanting a pointer, and when to tell it again.</summary>
         private bool pointerSent;
         private bool pauseSent;
@@ -111,11 +118,15 @@ namespace UKPassthrough
             this.Portrait = new Portrait(this.Picture);
             this.EnemyLight = new EnemyLight(link);
             this.Breaks = new BlockBreaks(link, this.Blocks);
+            this.Puppets = new Puppets(link);
+            this.Ghosts = new Ghosts(this.Mobs);
+            this.SharedShots = new SharedShots(link);
             Current = this;
             link.OnInput = this.Input.Enqueue;
             this.Input.KeyPressed = this.OnKeyPressed;
             SceneManager.sceneLoaded += this.OnSceneLoaded;
             Application.onBeforeRender += this.BeforeRender;
+            host.StartCoroutine(this.PictureAtEndOfFrame());
         }
 
         /// <summary>The one there is (for patches, which have no instance at hand).</summary>
@@ -162,6 +173,9 @@ namespace UKPassthrough
         /// <summary>Minecraft's third person: the picture drawn from behind or in front of V1.</summary>
         public ThirdPerson ThirdPerson { get; } = new ThirdPerson();
 
+        /// <summary>ULTRAKILL's picture drawn from Minecraft's camera while Steve has the controls (round 36).</summary>
+        public SteveView SteveView { get; } = new SteveView();
+
         /// <summary>The Sandbox's lighting, following Minecraft's light where V1 is.</summary>
         public SceneLight SceneLight { get; } = new SceneLight();
 
@@ -174,13 +188,25 @@ namespace UKPassthrough
         /// <summary>ULTRAKILL's shop terminal, brought out for the loadout (round 27b).</summary>
         public Terminal Terminal { get; } = new Terminal();
 
-        /// <summary>V1 mode (Minecraft's F7): off means Steve walks on his own and V1 waits where it is.</summary>
+        /// <summary>Other players' V1s (round 34, online multiplayer).</summary>
+        public Puppets Puppets { get; }
+
+        /// <summary>Other players' ULTRAKILL enemies, drawn here (round 35).</summary>
+        public Ghosts Ghosts { get; }
+
+        /// <summary>Shots and explosions to and from the other players (round 35c).</summary>
+        public SharedShots SharedShots { get; }
+
+        /// <summary>V1 mode (Minecraft's F7): off means Steve walks on his own and V1 waits (since round 36 at Steve's feet).</summary>
         public bool V1Mode { get; private set; } = true;
 
         public bool InSandbox => SceneHelper.CurrentScene == SandboxScene && SceneHelper.PendingScene == null;
 
         /// <summary>V1 drives Minecraft's player now (V1 mode on, in play, Minecraft linked): its picture is Minecraft's.</summary>
         public bool Driving => this.driving;
+
+        /// <summary>Steve has the controls and the picture is drawn from his camera (round 36, <see cref="SteveView"/>).</summary>
+        public bool Watching => this.steveView;
 
         public string Status
         {
@@ -225,7 +251,7 @@ namespace UKPassthrough
             }
 
             this.V1Mode = v1;
-            Plugin.Log.LogInfo(v1 ? "V1 mode on: V1 comes back at Steve's spot" : "V1 mode off: V1 waits here");
+            Plugin.Log.LogInfo(v1 ? "V1 mode on: V1 comes back at Steve's spot" : "V1 mode off: V1 waits at Steve's feet, unseen and unhurt");
             // either way V1 stops: parked (off), or about to be put where Steve walked to (on)
             this.Hold();
         }
@@ -428,6 +454,42 @@ namespace UKPassthrough
             Plugin.Log.LogInfo("Minecraft moved Steve to " + this.playerX.ToString("0.0") + " " + this.playerY.ToString("0.0") + " " + this.playerZ.ToString("0.0") + ": V1 follows");
         }
 
+        /// <summary>
+        /// Round 37 (the user: "enemies should be able to attack steve"): a hurt on the V1 waiting at Steve's feet (the patch on
+        /// NewMovement.GetHurt) is Steve's, in Minecraft: {"t":"stevehurt","amt":V1's damage,"by":the enemy that did it (its id here, 0 if
+        /// none could be told),"explosion":bool}, at most ten a second, a hurt's worth summed meanwhile (beams hurt every frame).
+        /// </summary>
+        public void SteveHurt(int damage, bool explosion)
+        {
+            if (!this.attached || damage <= 0)
+            {
+                return;
+            }
+
+            NewMovement player = MonoSingleton<NewMovement>.Instance;
+            this.steveDamage += damage;
+            this.steveExplosion |= explosion;
+            if (player != null && this.steveBy == 0)
+            {
+                this.steveBy = this.Infighting.AttackerOfV1(player.transform.position);
+            }
+        }
+
+        private void FlushSteveHurt()
+        {
+            if (this.steveDamage <= 0 || Time.unscaledTime < this.nextSteveHurt)
+            {
+                return;
+            }
+
+            this.nextSteveHurt = Time.unscaledTime + 0.1f;
+            this.link.Send(new JObject { ["t"] = "stevehurt", ["amt"] = this.steveDamage, ["by"] = this.steveBy, ["explosion"] = this.steveExplosion });
+            Plugin.Log.LogInfo("steve: hurt for " + this.steveDamage + " (V1's health) by enemy " + this.steveBy + (this.steveExplosion ? " (an explosion)" : "") + ": goes to Minecraft");
+            this.steveDamage = 0;
+            this.steveBy = 0;
+            this.steveExplosion = false;
+        }
+
         /// <summary>A new connection to Minecraft: it counts its moves from 0 again.</summary>
         public void OnLinked()
         {
@@ -470,6 +532,9 @@ namespace UKPassthrough
             this.Blocks.Clear();
             this.Mobs.Clear();
             this.Shots.Clear();
+            this.Puppets.Clear();
+            this.Ghosts.Clear();
+            this.SharedShots.Clear();
             this.havePlayer = false;
             Coords.ClearOrigin();
             this.minY = (int?)m["minY"] ?? -64;
@@ -539,18 +604,25 @@ namespace UKPassthrough
                 this.Portrait.Stop();
             }
 
+            // V1 mode off (round 36): V1 waits at Steve's feet, and ULTRAKILL's enemies leave it alone
+            this.Infighting.Steve = !this.V1Mode;
             this.Infighting.Update(linked && this.attached && this.InSandbox && this.minecraftInWorld);
             Lag.Mark("infighting");
             if (!this.attached || !this.InSandbox)
             {
+                this.steveView = false;
                 this.Input.SetActive(false);
                 this.Picture.SetActive(false);
+                this.Puppets.Clear();
+                this.Ghosts.Clear();
+                this.SharedShots.Clear();
                 return;
             }
 
             NewMovement player = MonoSingleton<NewMovement>.Instance;
             if (player == null)
             {
+                this.steveView = false;
                 this.Input.SetActive(false);
                 this.Picture.SetActive(false);
                 return;
@@ -582,7 +654,9 @@ namespace UKPassthrough
             this.Breaks.Update(player, linked && this.V1Mode && this.state == State.Playing);
             this.Terminal.Update(player, linked && this.V1Mode && this.state == State.Playing);
             Lag.Mark("shots, fire, hand, breaks");
-            if (this.state == State.Playing)
+            // also while Steve has the controls (round 37): ULTRAKILL's enemies walk to the V1 standing in for him (demo 54: a Filth 3 blocks
+            // off stood still, off the navmesh, as Steve had walked away from where V1 last played)
+            if (this.state == State.Playing || (!this.V1Mode && this.minecraftInWorld))
             {
                 SandboxTools.KeepNavmesh(this.Blocks, player);
             }
@@ -609,7 +683,11 @@ namespace UKPassthrough
 
             bool driving = linked && this.V1Mode && this.state == State.Playing;
             this.driving = driving;
-            if (driving)
+            // round 36: with V1 mode off the picture still goes to Minecraft, drawn from Steve's camera
+            bool steve = linked && !this.V1Mode && this.minecraftInWorld && this.SteveView.Fresh && Coords.HasOrigin;
+            this.steveView = steve;
+            bool picture = driving || steve;
+            if (picture)
             {
                 if (!this.Picture.Active)
                 {
@@ -619,18 +697,32 @@ namespace UKPassthrough
                 Window.Follow();
             }
 
-            this.Input.SetActive(driving);
+            // while Steve watches too (round 37): the real keyboard and mouse stay off while ULTRAKILL is in the background, so Steve's keys
+            // don't walk, jump or dash the V1 waiting at his feet (the user heard V1's sounds for Steve's)
+            this.Input.SetActive(driving || steve);
             this.UpdatePointer(driving);
-            this.Picture.SetActive(driving);
+            SteveParry.Update(!this.V1Mode);
+            if (steve)
+            {
+                SteveParry.Auto(this.Infighting, player);
+            }
+            this.FlushSteveHurt();
+            // ULTRAKILL's HUD only while V1 plays
+            this.Picture.Hud = driving;
+            this.Picture.SetActive(picture);
             // Minecraft's light on V1 and the enemies, unless the settings say not (round 25)
             Lag.Mark("picture");
-            this.SceneLight.Update(driving && Settings.MinecraftLight);
-            this.EnemyLight.Update(driving && Settings.MinecraftLight, this.SceneLight.Current, player.transform.position);
+            this.SceneLight.Update(picture && Settings.MinecraftLight);
+            this.EnemyLight.Update(picture && Settings.MinecraftLight, this.SceneLight.Current, player.transform.position);
             Lag.Mark("light");
+            this.Puppets.Update(player, driving, picture && Settings.MinecraftLight ? this.SceneLight.Current : Color.white);
+            this.Ghosts.Update();
+            this.SharedShots.Update();
+            Lag.Mark("puppets");
             Settings.Update(this, linked && this.minecraftInWorld, this.state == State.Playing);
             Lag.Mark("settings");
-            // while V1 plays, the blocks are only depth: Minecraft draws the real ones
-            this.Blocks.Visible = Plugin.ShowBlocks.Value && !driving;
+            // while the picture goes to Minecraft, the blocks are only depth: Minecraft draws the real ones
+            this.Blocks.Visible = Plugin.ShowBlocks.Value && !picture;
         }
 
         /// <summary>After ULTRAKILL's own scripts, before rendering.</summary>
@@ -693,7 +785,19 @@ namespace UKPassthrough
 
             if (!place || !this.havePlayer || !Coords.HasOrigin)
             {
-                this.Freeze(player, null);
+                // V1 mode off (round 36): V1 waits at Steve's feet, unseen (the others see Steve), so what it hears, the blocks around it and
+                // which of its enemies sleep (EnemyKeeper) go by where Steve is; since round 37 at his feet as Minecraft draws them each frame
+                // and looking where he looks, standing in for him: ULTRAKILL's enemies go for it and their hits on it are Steve's damage
+                // (Patches), and its Feedbacker parries for his left click (SteveParry)
+                bool follow = !this.V1Mode && this.havePlayer && Coords.HasOrigin && this.minecraftInWorld && !player.dead;
+                Vector3? steveFeet = this.SteveView.Fresh && this.SteveView.Feet.HasValue ? this.SteveView.Feet : this.SpawnFeet();
+                this.Freeze(player, follow ? steveFeet : null);
+                if (follow && this.SteveView.Fresh)
+                {
+                    player.cc.rotationY = this.SteveView.LookYaw;
+                    player.cc.rotationX = -this.SteveView.LookPitch;
+                }
+
                 return;
             }
 
@@ -862,15 +966,50 @@ namespace UKPassthrough
                 DefaultSandboxCheckpoint sandboxCheckpoint = MonoSingleton<DefaultSandboxCheckpoint>.Instance;
                 if (sandboxCheckpoint != null && sandboxCheckpoint.checkpoint != null)
                 {
-                    sandboxCheckpoint.checkpoint.transform.position = player.transform.position - Vector3.up * 1.25f;
+                    PlaceCheckpoint(sandboxCheckpoint.checkpoint, player.transform.position - Vector3.up * 1.25f);
                 }
             }
         }
 
-        /// <summary>Right before each frame renders: the third-person camera (if any), then the camera message, and V1's portrait's camera.</summary>
+        /// <summary>
+        /// Development ({"t":"debug","what":"checkpointrooms","on":0}): the checkpoint's rooms moved along with it, as before round 35c.
+        /// </summary>
+        public static bool KeepCheckpointRooms { get; set; } = true;
+
+        /// <summary>
+        /// The Sandbox's checkpoint where V1 respawns, at <paramref name="at"/>; what hangs under it stays where it is (round 35c, the user's
+        /// report: "sometimes when the player shoots a nailgun magnet it would teleport to them"). Its rooms are gore zones, and a magnet
+        /// stuck in a wall hangs from the nearest gore zone (Harpoon): when that was the checkpoint's room (always, until a mob's stand-in
+        /// first bled and made the mod's own, and later wherever that room was the nearer), the magnet went along each time the checkpoint
+        /// followed V1, once a second. A respawn goes by the checkpoint's own place (CheckPoint), not its rooms'.
+        /// </summary>
+        private static void PlaceCheckpoint(CheckPoint checkpoint, Vector3 at)
+        {
+            Transform t = checkpoint.transform;
+            int n = KeepCheckpointRooms ? t.childCount : 0;
+            var places = new Vector3[n];
+            var turns = new Quaternion[n];
+            for (int i = 0; i < n; i++)
+            {
+                places[i] = t.GetChild(i).position;
+                turns[i] = t.GetChild(i).rotation;
+            }
+
+            t.position = at;
+            for (int i = 0; i < n; i++)
+            {
+                t.GetChild(i).SetPositionAndRotation(places[i], turns[i]);
+            }
+        }
+
+        /// <summary>
+        /// Right before each frame renders: the third-person camera (if any) or Steve's (round 36), then the camera message, and V1's
+        /// portrait's camera.
+        /// </summary>
         private void BeforeRender()
         {
             this.ThirdPerson.BeforeRender(this.driving && this.attached, this.SceneLight.Current);
+            this.SteveView.BeforeRender(this.steveView && this.attached && !this.driving);
             this.SendCamera();
             this.Portrait.BeforeRender(this.driving && this.attached);
         }
@@ -936,7 +1075,17 @@ namespace UKPassthrough
             }
 
             this.link.Send(cam);
+            SentRotation = t.rotation;
+            SentPosition = t.position;
+            SentFrame = Time.frameCount;
         }
+
+        /// <summary>The main camera as the last camera message had it, and in which frame (round 35's probe, <see cref="Layering"/>).</summary>
+        public static Quaternion SentRotation { get; private set; } = Quaternion.identity;
+
+        public static Vector3 SentPosition { get; private set; }
+
+        public static int SentFrame { get; private set; } = -1;
 
         /// <summary>
         /// Development ({"t":"debug","what":"camera","check":1,"oldroll":1}): the camera message carries which way ULTRAKILL's
@@ -1030,7 +1179,7 @@ namespace UKPassthrough
             DefaultSandboxCheckpoint sandboxCheckpoint = MonoSingleton<DefaultSandboxCheckpoint>.Instance;
             if (sandboxCheckpoint != null && sandboxCheckpoint.checkpoint != null)
             {
-                sandboxCheckpoint.checkpoint.transform.position = at - Vector3.up * 1.25f;
+                PlaceCheckpoint(sandboxCheckpoint.checkpoint, at - Vector3.up * 1.25f);
             }
         }
 
@@ -1140,12 +1289,32 @@ namespace UKPassthrough
                 this.Shots.Detach();
                 this.SceneLight.Detach();
                 this.EnemyLight.Detach();
+                this.Ghosts.Detach();
+                this.SharedShots.Detach();
             }
 
             this.state = State.Idle;
             if (SceneHelper.CurrentScene == SandboxScene)
             {
                 this.host.StartCoroutine(this.AfterSandboxLoaded(scene));
+            }
+        }
+
+        /// <summary>Every frame, once ULTRAKILL has drawn it: the picture for Minecraft (<see cref="Layering.EndOfFrame"/>).</summary>
+        private IEnumerator PictureAtEndOfFrame()
+        {
+            var end = new WaitForEndOfFrame();
+            while (true)
+            {
+                yield return end;
+                try
+                {
+                    this.Picture.EndOfFrame();
+                }
+                catch (System.Exception e)
+                {
+                    Plugin.Log.LogError("picture: drawing it at the end of the frame failed: " + e);
+                }
             }
         }
 

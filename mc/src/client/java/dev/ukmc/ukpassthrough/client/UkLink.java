@@ -25,7 +25,7 @@ import org.java_websocket.server.WebSocketServer;
  * The link counts as lost after 3 seconds without any message.
  */
 public final class UkLink extends WebSocketServer {
-	public static final int PROTOCOL = 30;
+	public static final int PROTOCOL = 35;
 	private static final long TIMEOUT_NANOS = 3_000_000_000L;
 	private static final long PING_EVERY_NANOS = 1_000_000_000L;
 	private static UkLink instance;
@@ -197,6 +197,7 @@ public final class UkLink extends WebSocketServer {
 				case "pull" -> MobHits.onPull(m);
 				case "launch" -> MobHits.onLaunch(m);
 				case "ukenemies" -> UkEnemies.onList(m);
+				case "ukkilled" -> ServerLink.send(m);
 				case "keep" -> BlockStream.onKeep(m);
 				case "pointer" -> Control.onPointer(m);
 				case "erase" -> ArmTools.onErase(m);
@@ -221,6 +222,11 @@ public final class UkLink extends WebSocketServer {
 				case "binds" -> ControlsScreen.onBinds(m);
 				case "loadoutset" -> ModSettings.onLoadoutSet(m);
 				case "spend" -> Progression.onSpend(m);
+				case "mypose" -> Others.onMyPose(m);
+				case "drawing" -> Others.onDrawing(m);
+				// round 37: ULTRAKILL's enemies' hits on the V1 standing in for Steve, and his parries, are his in Minecraft
+				case "stevehurt", "steveparried" -> ServerLink.send(m);
+				case "fx" -> ServerLink.sendShots(m);
 				default -> UKPassthrough.LOG.debug("unhandled message {}", m.get("t"));
 			}
 		} catch (RuntimeException e) {

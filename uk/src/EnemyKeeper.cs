@@ -81,6 +81,12 @@ namespace UKPassthrough
         /// <summary>Development ({"t":"debug","what":"sleep","on":0}): enemies never sleep, as before round 33.</summary>
         public static bool SleepOn { get; set; } = true;
 
+        /// <summary>
+        /// The enemies (instance ids) another player's V1 is fighting (round 36, Minecraft's "watched", <see cref="Infighting.OnWatched"/>):
+        /// they don't sleep however far V1 goes; if it goes too far, Minecraft hands them to that player.
+        /// </summary>
+        public static HashSet<int> Watched { get; } = new HashSet<int>();
+
         /// <summary>How many are asleep now (for the log).</summary>
         public static int SleepingCount => Asleep.Count;
 
@@ -90,6 +96,7 @@ namespace UKPassthrough
             Enemies.Clear();
             KeepNow.Clear();
             Asleep.Clear();
+            Watched.Clear();
         }
 
         /// <summary>The sleeping enemies' objects (switched off: Unity's searches don't find them), for clearing them away.</summary>
@@ -150,7 +157,7 @@ namespace UKPassthrough
             foreach (EnemyIdentifier eid in tracker.enemies)
             {
                 if (eid == null || eid.dead || !eid.gameObject.activeInHierarchy || Asleep.ContainsKey(eid) || eid.GetComponent<StandIn>() != null
-                    || Within(eid.transform.position, v1, SleepAcross, SleepUpDown))
+                    || Within(eid.transform.position, v1, SleepAcross, SleepUpDown) || Watched.Contains(eid.GetInstanceID()))
                 {
                     continue;
                 }

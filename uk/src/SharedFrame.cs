@@ -16,8 +16,9 @@ namespace UKPassthrough
     /// <code>
     ///   0 int magic "UKPF"   4 int version (4)   8 int slot count   12 int slot bytes   16 int newest slot (-1: none)
     ///  24 long frames published
-    ///  64 + 64*i: slot i: 0 long seq, 8 int width, 12 int height, 16 int Unity frame, 20 int flags (1: rows bottom-up,
-    ///             2: stain plane, 4: gasoline plane), 24 double x, y, z (camera, Minecraft coordinates), 48 float yaw,
+    ///  64 + 64*i: slot i: 0 long seq, 8 int width, 12 int height, 16 int Unity frame (with flag 8 the number of Minecraft's
+    ///             camera it was drawn from), 20 int flags (1: rows bottom-up, 2: stain plane, 4: gasoline plane, 8: drawn from
+    ///             Minecraft's camera while Steve watches, round 36), 24 double x, y, z (camera, Minecraft coordinates), 48 float yaw,
     ///             pitch, roll, vertical fov
     /// 256 + i * slot bytes: slot i's picture, RGBA, 4 bytes a pixel
     /// 256 + i * slot bytes + StainOffset: slot i's stain plane, the picture's size, 1 byte a pixel (how much blood)
@@ -31,7 +32,8 @@ namespace UKPassthrough
     /// </summary>
     internal sealed unsafe class SharedFrame : IDisposable
     {
-        public const string Name = "Local\\UKPassthroughFrame";
+        /// <summary>With another link port (two games on one PC, for testing round 34's multiplayer) the memory is that port's own.</summary>
+        public static string Name => "Local\\UKPassthroughFrame" + (Plugin.Port.Value == 25600 ? "" : "-" + Plugin.Port.Value);
         public const int MaxWidth = 1920;
         public const int MaxHeight = 1080;
         public const int Slots = 3;
@@ -157,14 +159,14 @@ namespace UKPassthrough
         /// Finishes the slot from <see cref="Begin"/>: with <paramref name="ok"/>, it becomes the newest frame, with the pose it
         /// was rendered from (and the gasoline plane, if <paramref name="oil"/>).
         /// </summary>
-        public void End(int slot, bool ok, bool oil, int frame, double x, double y, double z, float yaw, float pitch, float roll, float fov)
+        public void End(int slot, bool ok, bool oil, bool eye, int frame, double x, double y, double z, float yaw, float pitch, float roll, float fov)
         {
             byte* h = this.view + 64 + 64 * slot;
             long seq = *(long*)h;
             if (ok)
             {
                 *(int*)(h + 16) = frame;
-                *(int*)(h + 20) = 1 | 2 | (oil ? 4 : 0);
+                *(int*)(h + 20) = 1 | 2 | (oil ? 4 : 0) | (eye ? 8 : 0);
                 *(double*)(h + 24) = x;
                 *(double*)(h + 32) = y;
                 *(double*)(h + 40) = z;

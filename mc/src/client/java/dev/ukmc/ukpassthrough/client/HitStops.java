@@ -3,7 +3,6 @@ package dev.ukmc.ukpassthrough.client;
 import com.google.gson.JsonObject;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.server.IntegratedServer;
 
 /**
  * ULTRAKILL's impact frames on Minecraft's world (round 33, a player's report: the Jackhammer's freeze stopped ULTRAKILL and not
@@ -11,9 +10,10 @@ import net.minecraft.client.server.IntegratedServer;
  * TrueStop); it says how long ({"t":"stop","ms":n}, uk/src/HitStops.cs), and Minecraft's world freezes as long, as /tick freeze
  * freezes it: mobs, projectiles and items stop where they are, and are drawn there (the client's own tick rate manager and frame
  * timer are frozen at once, though Minecraft itself only applies a freeze at its next tick: they stop in the frame the message comes,
- * at most a tick's motion on, rather than gliding on for up to 50 ms and jumping back; the server's too, so they don't move on). The player isn't
- * frozen (V1 drives it, and V1 stops with ULTRAKILL). A freeze the player set with /tick freeze is left alone. Client thread, but
- * {@link #onStop} (link thread).
+ * at most a tick's motion on, rather than gliding on for up to 50 ms and jumping back). The server freezes too ({"t":"freeze","on"}),
+ * so they don't move on, but only while this player is alone on it (round 34: server.ServerTime; with others on, only what this player
+ * sees stops). The player isn't frozen (V1 drives it, and V1 stops with ULTRAKILL). A freeze the player set with /tick freeze is left
+ * alone. Client thread, but {@link #onStop} (link thread).
  */
 final class HitStops {
 	/** No freeze lasts longer than this (ms), whatever is asked: a lost "go on" mustn't leave the world stopped. */
@@ -23,7 +23,6 @@ final class HitStops {
 	private static volatile long until;
 	/** This froze the world (and must let it go). */
 	private static boolean frozen;
-	private static IntegratedServer frozenOn;
 	/** Development (demo 45): impact frames left to ULTRAKILL alone, as before round 33. */
 	static volatile boolean off;
 
@@ -61,7 +60,6 @@ final class HitStops {
 			}
 
 			frozen = true;
-			frozenOn = minecraft.getSingleplayerServer();
 			minecraft.level.tickRateManager().setFrozen(true);
 			// now, not at the next tick (no /tick step is under way: the world wasn't frozen)
 			minecraft.level.tickRateManager().tick();
@@ -69,11 +67,7 @@ final class HitStops {
 				timer.updateFrozenState(true);
 			}
 
-			IntegratedServer server = frozenOn;
-			if (server != null) {
-				server.execute(() -> server.tickRateManager().setFrozen(true));
-			}
-
+			freezeServer(true);
 			return;
 		}
 
@@ -88,11 +82,13 @@ final class HitStops {
 			timer.updateFrozenState(false);
 		}
 
-		IntegratedServer server = frozenOn;
-		frozenOn = null;
-		if (server != null && server == minecraft.getSingleplayerServer()) {
-			server.execute(() -> server.tickRateManager().setFrozen(false));
-		}
+		freezeServer(false);
+	}
+
+	private static void freezeServer(final boolean on) {
+		JsonObject m = UkLink.type("freeze");
+		m.addProperty("on", on);
+		ServerLink.send(m);
 	}
 
 	/** For the dev demo's log. */

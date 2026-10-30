@@ -8,8 +8,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
@@ -41,9 +39,7 @@ final class Launches {
 	private static final double NEAR = 0.15;
 	/** A mob on the ground still has a tick of gravity in its motion (Minecraft keeps pulling it down), which a push adds to. */
 	private static final double ON_GROUND_Y = -GRAVITY * DRAG_UP;
-	/** Server thread: launched mobs by id, and the server tick until which their place is sent every tick. */
-	private static final Map<Integer, Integer> SYNCING = new HashMap<>();
-	/** Client thread: launched mobs being shown, by id. */
+	/** Client thread: launched mobs being shown, by id (the server sends their place every tick meanwhile: server.ServerHits). */
 	private static final Map<Integer, Shown> SHOWN = new HashMap<>();
 	/** For the dev demo's before-and-after: false is the old way (the push alone). */
 	static volatile boolean enabled = true;
@@ -95,32 +91,6 @@ final class Launches {
 	}
 
 	private Launches() {
-	}
-
-	/** Server thread, right after the push: its place goes out every tick for a while. */
-	static void pushed(final MinecraftServer server, final LivingEntity mob) {
-		if (enabled) {
-			SYNCING.put(mob.getId(), server.getTickCount() + FOLLOW_TICKS);
-		}
-	}
-
-	/** Every server tick (after the level's): set again for the tracker's next pass, until it's over or the mob is gone. */
-	static void serverTick(final MinecraftServer server) {
-		if (SYNCING.isEmpty()) {
-			return;
-		}
-
-		int now = server.getTickCount();
-		ServerLevel level = server.getPlayerList().getPlayers().isEmpty() ? null : server.getPlayerList().getPlayers().getFirst().level();
-		for (Iterator<Map.Entry<Integer, Integer>> i = SYNCING.entrySet().iterator(); i.hasNext();) {
-			Map.Entry<Integer, Integer> e = i.next();
-			Entity mob = level == null ? null : level.getEntity(e.getKey());
-			if (mob == null || !mob.isAlive() || now > e.getValue()) {
-				i.remove();
-			} else {
-				mob.needsSync = true;
-			}
-		}
 	}
 
 	/**
@@ -190,6 +160,8 @@ final class Launches {
 	 */
 	static void clientTick(final Minecraft minecraft) {
 		clientTicks++;
+		// the dev demo's before-and-after switches the server's half too (the same JVM there)
+		dev.ukmc.ukpassthrough.server.ServerHits.launchesFollowed = enabled;
 		if (SHOWN.isEmpty()) {
 			return;
 		}
@@ -239,6 +211,6 @@ final class Launches {
 	}
 
 	static String describe() {
-		return String.format(Locale.ROOT, "%d followed on the server, %d shown", SYNCING.size(), SHOWN.size());
+		return String.format(Locale.ROOT, "%d shown", SHOWN.size());
 	}
 }

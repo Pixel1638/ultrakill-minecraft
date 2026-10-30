@@ -3,7 +3,8 @@ package dev.ukmc.ukpassthrough.mixin;
 import dev.ukmc.ukpassthrough.Knocked;
 import dev.ukmc.ukpassthrough.MeleeWindups;
 import dev.ukmc.ukpassthrough.MobReach;
-import dev.ukmc.ukpassthrough.UKPassthrough;
+import dev.ukmc.ukpassthrough.server.ServerLink;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,7 +34,7 @@ abstract class MobMixin {
 	// as Mob.isWithinMeleeAttackRange, but against V1's box and with its reach
 	@Inject(method = "isWithinMeleeAttackRange", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$reachV1(final LivingEntity target, final CallbackInfoReturnable<Boolean> cir) {
-		if (!UKPassthrough.v1Driving || !(target instanceof ServerPlayer player)) {
+		if (!(target instanceof ServerPlayer player) || !V1Players.driving(player)) {
 			return;
 		}
 
@@ -45,7 +46,7 @@ abstract class MobMixin {
 		Mob self = (Mob) (Object) this;
 		AttackRange range = self.getActiveItem().get(DataComponents.ATTACK_RANGE);
 		double min = range == null ? 0.0 : range.effectiveMinRange(self);
-		double max = Math.max(min, (range == null ? MobReach.REACH : range.effectiveMaxRange(self)) * MobReach.v1Share);
+		double max = Math.max(min, (range == null ? MobReach.REACH : range.effectiveMaxRange(self)) * ServerLink.reachShare(player));
 		cir.setReturnValue(this.getAttackBoundingBox(max).intersects(v1) && (min <= 0.0 || !this.getAttackBoundingBox(min).intersects(v1)));
 	}
 

@@ -3,17 +3,12 @@ package dev.ukmc.ukpassthrough.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.ukmc.ukpassthrough.UKPassthrough;
-import dev.ukmc.ukpassthrough.mixin.LivingEntityInvoker;
-import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,19 +20,15 @@ import net.minecraft.world.phys.Vec3;
  * jumps (Jump Boost; jump strength and the boost against the usual 0.42), its gravity against the usual 0.08, its
  * movement efficiency (Soul Speed: soul sand doesn't slow it), Levitation's level (0 for none), Slow Falling, and whether
  * either hand holds a totem of undying.</li>
- * <li>{"t":"heal","hp":V1 hit points}: the player's healing (instant health, regeneration; LivingEntityMixin and
+ * <li>{"t":"heal","hp":V1 hit points}: the player's healing (instant health, regeneration: the server's LivingEntityMixin and
  * RegenerationMobEffectMixin), times {@link MobHits#V1_DAMAGE} as damage is.</li>
- * <li>{"t":"totem"} from ULTRAKILL: V1 would have died with a totem in Steve's hand. Minecraft uses the totem as for a
+ * <li>{"t":"totem"} from ULTRAKILL: V1 would have died with a totem in Steve's hand. The server uses the totem as for a
  * death (the item goes, the totem's animation and sound, Regeneration II, Absorption II and Fire Resistance).</li>
- * <li>Knockback on the player (a mob's hit, an arrow's) goes to V1 as an explosion's push does ({"t":"push"}; from
- * LivingEntityMixin, {@link #pushV1}).</li>
- * <li>Strength and Weakness change V1's damage to mobs ({@link #attackFactor}).</li>
+ * <li>Knockback on the player (a mob's hit, an arrow's; from the server) goes to V1 as an explosion's push does ({"t":"push"}).</li>
+ * <li>Strength and Weakness change V1's damage to mobs (the server's ServerHits.attackFactor).</li>
  * </ul>
  */
 public final class PlayerRules {
-	/** Strength: each level adds this much to V1's damage; Weakness: each level takes this much off (at most down to a quarter). */
-	private static final float STRENGTH_PER_LEVEL = 0.3F;
-	private static final float WEAKNESS_PER_LEVEL = 0.25F;
 	private static String sent = "";
 	private static int quietTicks;
 
@@ -89,7 +80,7 @@ public final class PlayerRules {
 		return Math.round(v * 1000.0) / 1000.0;
 	}
 
-	/** Server thread (LivingEntityMixin, RegenerationMobEffectMixin): the player's healing, for V1. */
+	/** From the server: the player's healing, for V1. */
 	static void healV1(final float amount) {
 		JsonObject m = UkLink.type("heal");
 		m.addProperty("hp", Math.max(1, Math.round(amount * MobHits.V1_DAMAGE)));
@@ -99,34 +90,7 @@ public final class PlayerRules {
 
 	/** From the link thread: V1 would have died, and Steve holds a totem. */
 	static void onTotem(final JsonObject m) {
-		IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
-		if (server == null) {
-			return;
-		}
-
-		server.execute(() -> {
-			List<ServerPlayer> players = server.getPlayerList().getPlayers();
-			if (players.isEmpty()) {
-				return;
-			}
-
-			ServerPlayer player = players.getFirst();
-			boolean used = ((LivingEntityInvoker) player).ukpassthrough$useTotem(player.damageSources().generic());
-			UKPassthrough.LOG.info("V1's totem of undying: {}", used ? "used" : "none in the player's hands any more");
-		});
-	}
-
-	/** Server thread (MobHits): what Strength and Weakness do to V1's damage. */
-	static float attackFactor(final LivingEntity player) {
-		MobEffectInstance strength = player.getEffect(MobEffects.STRENGTH);
-		MobEffectInstance weakness = player.getEffect(MobEffects.WEAKNESS);
-		float f = 1.0F + (strength == null ? 0.0F : STRENGTH_PER_LEVEL * (strength.getAmplifier() + 1)) - (weakness == null ? 0.0F : WEAKNESS_PER_LEVEL * (weakness.getAmplifier() + 1));
-		return Math.max(0.25F, f);
-	}
-
-	/** Server thread (LivingEntityMixin): knockback on the player, for V1. */
-	static void pushV1(final double x, final double y, final double z, final String why) {
-		push(new Vec3(x, y, z), why);
+		ServerLink.send(UkLink.type("totem"));
 	}
 
 	/** A push for V1, in blocks a tick, as Minecraft adds it to the player's motion. */

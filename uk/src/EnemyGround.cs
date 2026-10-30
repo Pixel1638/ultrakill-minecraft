@@ -15,8 +15,17 @@ namespace UKPassthrough
     /// <para>
     /// Every <see cref="CheckEvery"/> seconds, and in the frame a section is rebuilt, each enemy ground check's blocks are made what
     /// its trigger really touches (the sections it no longer touches go, ones it touches and lost track of come back, each once), and
-    /// its onGround follows as ULTRAKILL's own trigger messages would set it. Main thread.
+    /// its onGround follows as ULTRAKILL's own trigger messages would set it.
     /// </para>
+    /// <para>
+    /// Round 38 (the user: "sometimes ultrakill enemies will get stuck in the air"): the blocks are only their faces here, and an enemy
+    /// standing with its feet exactly on a block's top (a Stray made by the Sandbox arm without its navmesh agent, which otherwise holds it
+    /// a little above) has its ground check (a box just under its feet) wholly inside the block, touching no face. Unity and
+    /// <see cref="Touches"/> said it left the ground, ULTRAKILL started its fall, and it never landed: it stood in its falling pose, not
+    /// walking or attacking, until something knocked it (demo 56, and two of four runs of demo 54). A ground check whose bottom is inside a
+    /// solid block (<see cref="Buried"/>) now holds that block's section.
+    /// </para>
+    /// Main thread.
     /// </summary>
     internal static class EnemyGround
     {
@@ -168,12 +177,13 @@ namespace UKPassthrough
             }
 
             List<Collider> cols = check.cols;
+            Collider under = Buried(blocks, trigger);
             int dropped = 0, added = 0;
             for (int i = cols.Count - 1; i >= 0; i--)
             {
                 Collider c = cols[i];
                 // a section it no longer touches, or one it holds twice (a new mesh can bring a second OnTriggerEnter without an exit)
-                if (blocks.IsBlocks(c) && (cols.IndexOf(c) < i || !Touches(trigger, c)))
+                if (blocks.IsBlocks(c) && (cols.IndexOf(c) < i || (c != under && !Touches(trigger, c))))
                 {
                     cols.RemoveAt(i);
                     dropped++;
@@ -190,6 +200,13 @@ namespace UKPassthrough
                     cols.Add(c);
                     added++;
                 }
+            }
+
+            bool buried = under != null && !cols.Contains(under) && !check.toIgnore.Contains(under);
+            if (buried)
+            {
+                cols.Add(under);
+                added++;
             }
 
             if (dropped == 0 && added == 0)
@@ -214,9 +231,20 @@ namespace UKPassthrough
             if (was != check.onGround)
             {
                 EnemyIdentifier eid = check.GetComponentInParent<EnemyIdentifier>();
-                Plugin.Log.LogInfo("enemy ground: " + (eid != null ? eid.enemyType.ToString() : check.name) + "'s ground check held blocks it no longer touched (" + dropped + " dropped, " + added + " found): "
-                    + (check.onGround ? "on the ground" : "in the air, it falls"));
+                Plugin.Log.LogInfo("enemy ground: " + (eid != null ? eid.enemyType.ToString() : check.name) + "'s ground check held blocks it no longer touched (" + dropped + " dropped, " + added + " found"
+                    + (buried ? ", one with the check inside a solid block" : "") + "): " + (check.onGround ? "on the ground" : "in the air, it falls"));
             }
+        }
+
+        /// <summary>
+        /// The section of the solid block the bottom of <paramref name="trigger"/> is in (at its middle, <see cref="Slack"/> lower), or null:
+        /// a trigger inside a block touches none of its faces.
+        /// </summary>
+        private static Collider Buried(BlockWorld blocks, Collider trigger)
+        {
+            Bounds b = trigger.bounds;
+            Coords.ToMinecraft(new Vector3(b.center.x, b.min.y - Slack, b.center.z), out double x, out double y, out double z);
+            return blocks.SolidColliderAt(x, y, z);
         }
 
         /// <summary>Whether the trigger touches the section's faces, where it is or <see cref="Slack"/> lower.</summary>
@@ -294,6 +322,19 @@ namespace UKPassthrough
                     sb.Append(", agent " + (agent.enabled ? "on" : "off") + (agent.enabled ? agent.isOnNavMesh ? " on the navmesh" : " off the navmesh" : "") + " (type " + agent.agentTypeID + ")");
                 }
 
+                // round 38: ULTRAKILL's own state for a fall or a knockback (the user: enemies "stuck in the air when hit as minecraft steve")
+                Enemy body = eid.GetComponent<Enemy>();
+                if (body != null)
+                {
+                    sb.Append(body.falling ? ", falling" : "");
+                    sb.Append(body.knockedBack ? ", knocked back (charge " + HarmonyLib.Traverse.Create(body).Field("knockBackCharge").GetValue<float>().ToString("0.00") + ")" : "");
+                    sb.Append(body.grounded ? ", grounded" : ", not grounded");
+                    if (rb != null && !rb.isKinematic)
+                    {
+                        sb.Append(", speed " + (rb.velocity.magnitude / Coords.Scale).ToString("0.0"));
+                    }
+                }
+
                 if (Physics.Raycast(at + Vector3.up, Vector3.down, out RaycastHit hit, 60f, 1 << BlockWorld.EnvironmentLayer, QueryTriggerInteraction.Ignore))
                 {
                     sb.Append(", ground " + ((hit.distance - 1f) / Coords.Scale).ToString("0.00") + " below" + (blocks.IsBlocks(hit.collider) ? "" : " (not blocks)"));
@@ -308,6 +349,7 @@ namespace UKPassthrough
                     int held = 0, distinct = 0, touched = 0;
                     var seen = new HashSet<Collider>();
                     Collider trigger = check.GetComponent<Collider>();
+                    var others = new List<string>();
                     foreach (Collider c in check.cols)
                     {
                         if (blocks.IsBlocks(c))
@@ -319,9 +361,14 @@ namespace UKPassthrough
                                 touched += trigger != null && Touches(trigger, c) ? 1 : 0;
                             }
                         }
+                        else
+                        {
+                            others.Add(c == null ? "a destroyed collider" : c.name + (c.enabled ? "" : " (off)"));
+                        }
                     }
 
-                    sb.Append("; ground check " + (check.onGround ? "on the ground" : "in the air") + (check.forcedOff > 0 ? " (forced off)" : "") + ", holds " + check.cols.Count + " (" + held + " blocks, " + distinct + " different, " + touched + " touched)");
+                    sb.Append("; ground check " + (check.onGround ? "on the ground" : "in the air") + (check.forcedOff > 0 ? " (forced off)" : "") + ", holds " + check.cols.Count + " (" + held + " blocks, " + distinct + " different, " + touched + " touched"
+                        + (others.Count > 0 ? "; not blocks: " + string.Join(", ", others) : "") + ")");
                     if (trigger != null && traceUntil < 0f)
                     {
                         Bounds b = trigger.bounds;

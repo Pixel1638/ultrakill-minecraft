@@ -1,6 +1,6 @@
 package dev.ukmc.ukpassthrough.mixin;
 
-import dev.ukmc.ukpassthrough.UKPassthrough;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class ShulkerBulletMixin {
 	@Inject(method = "canHitEntity", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$v1IsThere(final Entity target, final CallbackInfoReturnable<Boolean> cir) {
-		if (!UKPassthrough.v1Driving || !(target instanceof Player player) || player.isSpectator()) {
+		if (!(target instanceof Player player) || !V1Players.driving(player) || player.isSpectator()) {
 			return;
 		}
 

@@ -8,7 +8,8 @@ namespace UKPassthrough
     /// ULTRAKILL's impact frames freeze Minecraft's world too (round 33, a player's report about the Jackhammer: "the impact frames only
     /// freeze ULTRAKILL and not Minecraft"). A parry, a heavy hit or a Jackhammer strike stops ULTRAKILL's time for a moment
     /// (TimeController.HitStop, and TrueStop, which also stops its sounds); each stop that starts or gets longer goes to Minecraft as
-    /// {"t":"stop","ms":how long}, and Minecraft freezes its world that long (mc/.../HitStops.java). Only while V1 plays.
+    /// {"t":"stop","ms":how long}, and Minecraft freezes its world that long (mc/.../HitStops.java). Only while V1 plays, or (round 37) Steve
+    /// watches (his parries).
     /// </summary>
     internal static class HitStops
     {
@@ -18,7 +19,14 @@ namespace UKPassthrough
         private static void Asked(TimeController time, float length, float before)
         {
             Arena arena = Arena.Current;
-            if (CurrentStop(time) <= before || arena == null || !arena.Driving || arena.Link == null || !arena.Link.Connected)
+            // since round 37 also while Steve has the controls: his parries' impact frames
+            if (CurrentStop(time) <= before || arena == null || !(arena.Driving || arena.Watching) || arena.Link == null || !arena.Link.Connected)
+            {
+                return;
+            }
+
+            // Steve's punch lands on enemies without damage (for ULTRAKILL's early parries): only a parry's impact frame stops his world
+            if (!arena.Driving && !SteveParry.Parrying)
             {
                 return;
             }

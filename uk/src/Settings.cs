@@ -129,6 +129,12 @@ namespace UKPassthrough
         /// <summary>A parry's damage on Minecraft's mobs, times (round 30's balance settings; <see cref="Mobs"/>).</summary>
         public static float ParryDamage { get; private set; } = 1f;
 
+        /// <summary>
+        /// The coin's ricochet goes for other players' stand-ins too (round 36, the user's request), where V1 may hurt them; off, only for
+        /// Minecraft's mobs and ULTRAKILL's enemies (<see cref="Patches"/>).
+        /// </summary>
+        public static bool CoinsAtPlayers { get; private set; } = true;
+
         /// <summary>The tallest picture for Minecraft (<see cref="Window"/>): the config's, or less in super potato mode.</summary>
         public static int MaxRenderHeight => Potato == PotatoSuper ? Mathf.Min(Plugin.MaxRenderHeight.Value, SuperPotatoHeight) : Plugin.MaxRenderHeight.Value;
 
@@ -163,6 +169,7 @@ namespace UKPassthrough
             bool repriced = prices != GunPrices;
             GunPrices = prices;
             ParryDamage = Mathf.Clamp((float?)m["parry"] ?? 1f, 0f, 4f);
+            CoinsAtPlayers = (bool?)m["coinplayers"] ?? true;
             if (repriced)
             {
                 Progression.Repriced();

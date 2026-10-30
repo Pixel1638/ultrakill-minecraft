@@ -1,6 +1,7 @@
 package dev.ukmc.ukpassthrough.mixin;
 
-import dev.ukmc.ukpassthrough.UKPassthrough;
+import dev.ukmc.ukpassthrough.server.ServerHits;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -18,9 +19,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class RegenerationMobEffectMixin {
 	@Inject(method = "applyEffectTick", at = @At("HEAD"))
 	private void ukpassthrough$regenerateV1(final ServerLevel level, final LivingEntity entity, final int amplifier, final CallbackInfoReturnable<Boolean> cir) {
-		UKPassthrough.V1Heal heal = UKPassthrough.v1Heal;
-		if (UKPassthrough.v1Driving && heal != null && entity instanceof ServerPlayer && entity.isAlive() && entity.getHealth() >= entity.getMaxHealth()) {
-			heal.heal(1.0F);
+		if (entity instanceof ServerPlayer player && V1Players.driving(player) && entity.isAlive() && entity.getHealth() >= entity.getMaxHealth()) {
+			ServerHits.healV1(player, 1.0F);
 		}
 	}
 }

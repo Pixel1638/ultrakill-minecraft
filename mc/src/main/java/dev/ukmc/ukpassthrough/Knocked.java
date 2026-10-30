@@ -1,10 +1,9 @@
 package dev.ukmc.ukpassthrough;
 
-import dev.ukmc.ukpassthrough.mixin.EntityAccessor;
+import dev.ukmc.ukpassthrough.server.ServerHits;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -46,7 +45,7 @@ import net.minecraft.world.phys.Vec3;
  * <li>A light mob (a box under {@link #HEAVY_VOLUME}, as the Whiplash tells light from heavy) that V1 knocked into the air (a hit's
  * push, a launch, a pull) and lands going down at {@link #SPLAT_SPEED} or faster splatters, as ULTRAKILL's husks do landing at 50
  * units a second: it dies at once, of a fall the player caused (so mobs that never take fall damage don't, and the kill is the
- * player's), and ULTRAKILL shows its splatter and "SPLATTERED" ({@link UKPassthrough#v1Splat}). A Knuckleblaster punch that sends it
+ * player's), and ULTRAKILL shows its splatter and "SPLATTERED" (ServerHits.splatted, to that player's client). A Knuckleblaster punch that sends it
  * high, or a ground slam onto it in the air (the slam pushes 1.25 blocks a tick down), does it. Not into water, onto slime, honey,
  * hay, a bed or powder snow (they soften Minecraft's own falls).</li>
  * </ul>
@@ -71,9 +70,9 @@ public final class Knocked {
 	/** Mobs this far from the player (blocks) are looked at for being in the air (MobStream sends 48 blocks). */
 	private static final double AIRBORNE_RANGE = 52.0;
 	/**
-	 * The mobs near the player in the air off their feet, by id, as the server had them at the end of its last tick (the client thread
-	 * reads it: MobStream). The client's own idea of a mob's footing comes with its moves, so one that hasn't moved since it appeared
-	 * seemed in the air there.
+	 * The mobs near the client's player in the air off their feet, by id, as the server had them at the end of its last tick (the
+	 * server sends them, round 34: {@link #airborneNear}; the client thread reads them: MobStream). The client's own idea of a mob's
+	 * footing comes with its moves, so one that hasn't moved since it appeared seemed in the air there.
 	 */
 	private static volatile Set<Integer> airborne = Set.of();
 	/** For the dev demo's before-and-after: false is the old way (no stun, no splatter). */
@@ -81,6 +80,8 @@ public final class Knocked {
 
 	private static final class State {
 		final LivingEntity mob;
+		/** The player whose V1 last knocked it: the splatter's kill is that player's (round 34). */
+		ServerPlayer by;
 		/** When it was last knocked (server ticks). */
 		int since;
 		/** Seen in the air since it was knocked. */
@@ -100,24 +101,26 @@ public final class Knocked {
 	private Knocked() {
 	}
 
-	/** A hit's push or a launch from V1 has just been added to the mob's motion. */
-	public static void pushed(final LivingEntity mob, final Vec3 push, final int now) {
+	/** A hit's push or a launch from {@code by}'s V1 has just been added to the mob's motion. */
+	public static void pushed(final LivingEntity mob, final Vec3 push, final int now, final ServerPlayer by) {
 		if (!enabled || push.length() < LEAST_PUSH) {
 			return;
 		}
 
 		State s = WATCHED.computeIfAbsent(mob.getId(), id -> new State(mob, now));
+		s.by = by;
 		s.since = now;
 		s.vy = mob.getDeltaMovement().y;
 	}
 
-	/** The Whiplash pulls the mob this tick (MobHits.pull, after setting its motion). */
-	public static void pulled(final LivingEntity mob, final int now) {
+	/** {@code by}'s Whiplash pulls the mob this tick (ServerHits.onPull, after setting its motion). */
+	public static void pulled(final LivingEntity mob, final int now, final ServerPlayer by) {
 		if (!enabled) {
 			return;
 		}
 
 		State s = WATCHED.computeIfAbsent(mob.getId(), id -> new State(mob, now));
+		s.by = by;
 		s.since = now;
 		s.vy = mob.getDeltaMovement().y;
 		s.stunUntil = -1;
@@ -151,28 +154,30 @@ public final class Knocked {
 		}
 	}
 
-	/** Whether mob {@code id} was in the air off its feet at the server's last tick (any thread). */
+	/** Whether mob {@code id} was in the air off its feet at the server's last tick (any thread; the client's player's mobs). */
 	public static boolean inAir(final int id) {
 		return airborne.contains(id);
 	}
 
-	/** Every server tick, after the mobs have moved. */
-	public static void tick(final MinecraftServer server) {
-		List<ServerPlayer> players = server.getPlayerList().getPlayers();
-		if (players.isEmpty()) {
-			airborne = Set.of();
-		} else {
-			ServerPlayer player = players.getFirst();
-			Set<Integer> now = new HashSet<>();
-			for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(AIRBORNE_RANGE), e -> !(e instanceof Player))) {
-				if (!e.onGround() && !e.isInWater() && !e.isInLava() && !e.isPassenger() && !e.onClimbable() && !flies(e) && !e.isDeadOrDying()) {
-					now.add(e.getId());
-				}
-			}
+	/** Client thread: the server's list of the mobs in the air near the client's player (round 34). */
+	public static void setAirborne(final Set<Integer> ids) {
+		airborne = ids;
+	}
 
-			airborne = now;
+	/** Server thread, every tick for each V1 (ServerLink): the mobs near {@code player} in the air off their feet. */
+	public static Set<Integer> airborneNear(final ServerPlayer player) {
+		Set<Integer> now = new HashSet<>();
+		for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(AIRBORNE_RANGE), e -> !(e instanceof Player))) {
+			if (!e.onGround() && !e.isInWater() && !e.isInLava() && !e.isPassenger() && !e.onClimbable() && !flies(e) && !e.isDeadOrDying()) {
+				now.add(e.getId());
+			}
 		}
 
+		return now;
+	}
+
+	/** Every server tick, after the mobs have moved. */
+	public static void tick(final MinecraftServer server) {
 		if (WATCHED.isEmpty()) {
 			return;
 		}
@@ -205,7 +210,7 @@ public final class Knocked {
 			boolean justLanded = s.airborne;
 			s.airborne = false;
 			if (justLanded && -s.vy >= SPLAT_SPEED && splatters(level, mob)) {
-				splat(server, level, mob, -s.vy);
+				splat(level, mob, -s.vy, s.by != null && !s.by.isRemoved() ? s.by : null);
 				i.remove();
 			} else if (s.pulled ? landed(s, now) : justLanded || now - s.since > GROUNDED_FOR) {
 				i.remove();
@@ -240,18 +245,15 @@ public final class Knocked {
 			|| mob instanceof Bee || mob instanceof Parrot || mob instanceof Allay || mob instanceof Blaze;
 	}
 
-	private static void splat(final MinecraftServer server, final ServerLevel level, final LivingEntity mob, final double speed) {
-		List<ServerPlayer> players = server.getPlayerList().getPlayers();
-		ServerPlayer player = players.isEmpty() ? null : players.getFirst();
+	private static void splat(final ServerLevel level, final LivingEntity mob, final double speed, final ServerPlayer player) {
 		DamageSource fall = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(DamageTypes.FALL), player);
-		((EntityAccessor) mob).ukpassthrough$setInvulnerableTime(0);
+		mob.damageCooldownTime = 0;
 		mob.hurtServer(level, fall, 1.0E6F);
 		boolean dead = mob.isDeadOrDying();
 		UKPassthrough.LOG.info("mob {} ({}) landed at {} blocks a tick after V1 knocked it about: {}", mob.getId(), mob.getType().toShortString(),
 			String.format(Locale.ROOT, "%.2f", speed), dead ? "splattered" : "it didn't die (it takes no falls)");
-		UKPassthrough.V1Splat splatted = UKPassthrough.v1Splat;
-		if (dead && splatted != null) {
-			splatted.splat(mob);
+		if (dead && player != null) {
+			ServerHits.splatted(player, mob);
 		}
 	}
 }

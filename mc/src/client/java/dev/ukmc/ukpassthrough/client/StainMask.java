@@ -108,16 +108,21 @@ public final class StainMask {
 	}
 
 	/**
-	 * Whether this frame draws the terrain on its own first: while V1 drives, unless blood stains are off in the settings and
-	 * there's no gasoline either (round 25: then the extra terrain pass and the depth copies are saved).
+	 * Whether this frame draws the terrain on its own first: while ULTRAKILL's picture is shown (V1 drives, or since round 36 Steve
+	 * watches), unless blood stains are off in the settings and there's no gasoline either (round 25: then the extra terrain pass and
+	 * the depth copies are saved).
 	 */
 	public static boolean active() {
-		return Control.driving() && (ModSettings.get().bloodStains || FrameOverlay.oilShowing());
+		return Control.picture() && (ModSettings.get().bloodStains || FrameOverlay.oilShowing());
 	}
 
 	/** Start of the main pass, every frame. */
 	public static void beginFrame() {
 		terrainDrawn = false;
+		if (Control.watching()) {
+			// no hand until it's drawn this frame (round 37: the picture leaves Steve's hand out, heldView)
+			RenderSystem.getDevice().createCommandEncoder().clearDepthTexture(copies(main()).held, 0.0);
+		}
 	}
 
 	/** The solid terrain is drawn and nothing else on top yet: keep its depth. */
@@ -173,14 +178,19 @@ public final class StainMask {
 	 * into the copy with the mobs, so it differs from the terrain's there and the stain pass leaves the item alone.
 	 */
 	public static void heldItemDrawn(final GpuTextureView depth) {
-		if (!active()) {
+		if (!Control.picture()) {
 			return;
 		}
 
 		RenderTarget main = main();
 		Copies c = copies(main);
-		// the depth it was drawn against may be the one being drawn into elsewhere: sampled from a copy
+		// the depth it was drawn against may be the one being drawn into elsewhere: sampled from a copy (also the picture's mask of
+		// Steve's hand, round 37, whether or not blood is on)
 		copy(depth.texture(), c.held, main);
+		if (!active()) {
+			return;
+		}
+
 		try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
 			RenderPassDescriptor.builder(() -> "UKPassthrough held item mask").withDepthAttachment(c.sceneView).build())) {
 			RenderSystem.bindDefaultUniforms(pass);
@@ -193,6 +203,14 @@ public final class StainMask {
 	/** For the picture's shader (Sampler1): depth with only the solid terrain. */
 	static GpuTextureView terrainView() {
 		return copies(main()).terrainView;
+	}
+
+	/**
+	 * For the picture's shader while Steve watches (Sampler1, round 37, the user: "enemies were showing through steves hand"): the depth of
+	 * Steve's hand and what it holds this frame, 0 (far) wherever it isn't; the picture is left out where it is.
+	 */
+	static GpuTextureView heldView() {
+		return copies(main()).heldView;
 	}
 
 	/** For the picture's shader (Sampler2): depth with everything solid. */

@@ -113,7 +113,7 @@ public final class BlockStream {
 			forget();
 			linkGeneration = -1;
 			// nobody to say V1 came back
-			UKPassthrough.v1Dead = false;
+			Respawn.dead = false;
 			return;
 		}
 
@@ -147,7 +147,7 @@ public final class BlockStream {
 			// and gasoline on its mobs (the stand-ins go with the world there)
 			Oil.clear();
 			// a world opening brings V1 back to life (uk/src/Arena.cs), a dimension change happens to a living one
-			UKPassthrough.v1Dead = false;
+			Respawn.dead = false;
 			announcedNone = false;
 			JsonObject world = UkLink.type("world");
 			world.addProperty("id", ++worldId);

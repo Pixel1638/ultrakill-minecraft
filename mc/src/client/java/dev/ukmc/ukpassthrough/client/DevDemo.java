@@ -301,7 +301,7 @@ import org.joml.Vector3f;
 final class DevDemo {
 	// List.of(...).contains(null) throws: without the variable (every normal start) the mod didn't load
 	private static final boolean ENABLED = System.getenv("UKPASSTHROUGH_DEMO") != null
-		&& List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45").contains(System.getenv("UKPASSTHROUGH_DEMO"));
+		&& List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56").contains(System.getenv("UKPASSTHROUGH_DEMO"));
 	private static final boolean STAINS_AND_PARRIES = "2".equals(System.getenv("UKPASSTHROUGH_DEMO"));
 	private static final boolean LIGHT_AND_NETHER = "3".equals(System.getenv("UKPASSTHROUGH_DEMO"));
 	private static final boolean HUD_AND_HURT = "4".equals(System.getenv("UKPASSTHROUGH_DEMO"));
@@ -346,6 +346,27 @@ final class DevDemo {
 	private static final boolean ROUND31 = "43".equals(System.getenv("UKPASSTHROUGH_DEMO"));
 	private static final boolean ROUND32 = "44".equals(System.getenv("UKPASSTHROUGH_DEMO"));
 	private static final boolean ROUND33 = "45".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 46 (round 34): online multiplayer, the host's side ({@link DevMultiplayer}). */
+	private static final boolean ROUND34 = "46".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 47 (round 34): the second Minecraft in demo 46, the guest's side. */
+	private static final boolean ROUND34_GUEST = "47".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 48 (round 35): the picture on the world at a low frame rate in ULTRAKILL ({@link DevSync}). */
+	private static final boolean ROUND35 = "48".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 49 (round 35): where the blood on the floor is, measured from what is shown ({@link DevSync#run49}). */
+	private static final boolean ROUND35B = "49".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 50 (round 35c): the nailgun's magnets, and what holds them ({@link DevSync#run50}). */
+	private static final boolean ROUND35C = "50".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 51 (round 35c): online multiplayer's shared shots and explosions, the host's side ({@link DevMultiplayer#shots}). */
+	private static final boolean ROUND35C_SHOTS = "51".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 52 (round 36): PvP as a setting, coins and players, Steve's view, enemies handed over: the host's side ({@link DevMultiplayer#round36}). */
+	private static final boolean ROUND36 = "52".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 53 (round 36): the second Minecraft in demo 52, the guest's side (PvP on). */
+	private static final boolean ROUND36_GUEST = "53".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 54 (round 37): Steve fights ULTRAKILL's enemies, the host's side ({@link DevMultiplayer#round37}); demo 55 the guest's. */
+	private static final boolean ROUND37 = "54".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	private static final boolean ROUND37_GUEST = "55".equals(System.getenv("UKPASSTHROUGH_DEMO"));
+	/** Demo 56 (round 38, alone): Steve's hits and kills on ULTRAKILL's enemies ({@link DevMultiplayer#round38}). */
+	private static final boolean ROUND38 = "56".equals(System.getenv("UKPASSTHROUGH_DEMO"));
 	/** Demo 16: the largest gap between Steve's yaw and the first-person item's lagging yaw while V1 turned, and when. */
 	private static float largestSway;
 	private static int largestSwayAt;
@@ -401,7 +422,7 @@ final class DevDemo {
 			step = -1;
 		}
 
-		if ((ROUND25 || ROUND25B || ROUND25C || ROUND25D || ROUND26 || ROUND27 || ROUND27B || ROUND28 || ROUND28B || ROUND29 || ROUND29B || ROUND29C || ROUND30 || ROUND31 || ROUND32 || ROUND33) && minecraft.player != null && minecraft.player.isDeadOrDying() && minecraft.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen) {
+		if ((ROUND25 || ROUND25B || ROUND25C || ROUND25D || ROUND26 || ROUND27 || ROUND27B || ROUND28 || ROUND28B || ROUND29 || ROUND29B || ROUND29C || ROUND30 || ROUND31 || ROUND32 || ROUND33 || ROUND34 || ROUND35 || ROUND35B || ROUND35C || ROUND35C_SHOTS || ROUND36 || ROUND37 || ROUND38) && minecraft.player != null && minecraft.player.isDeadOrDying() && minecraft.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen) {
 			// Steve died while the test world waited for ULTRAKILL (mobs at night): back to life first
 			minecraft.player.respawn();
 			minecraft.gui.setScreen(null);
@@ -417,7 +438,7 @@ final class DevDemo {
 				placed = true;
 				String command = String.format(Locale.ROOT, "tp @a 17.5 %d 182.5 -90 0", y);
 				server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command));
-				if (ROUND25 || ROUND25B || ROUND25C || ROUND25D || ROUND26 || ROUND27 || ROUND27B || ROUND28 || ROUND28B || ROUND29 || ROUND29B || ROUND29C || ROUND30 || ROUND31 || ROUND32 || ROUND33) {
+				if (ROUND25 || ROUND25B || ROUND25C || ROUND25D || ROUND26 || ROUND27 || ROUND27B || ROUND28 || ROUND28B || ROUND29 || ROUND29B || ROUND29C || ROUND30 || ROUND31 || ROUND32 || ROUND33 || ROUND34 || ROUND35 || ROUND35B || ROUND35C || ROUND35C_SHOTS || ROUND36 || ROUND37 || ROUND38) {
 					// nothing to kill Steve while the world waits for ULTRAKILL
 					server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "difficulty peaceful"));
 				}
@@ -437,6 +458,20 @@ final class DevDemo {
 
 		// a player at the keys, as far as Minecraft's lower frame rate for nobody playing goes (the script's input isn't real)
 		minecraft.getFramerateLimitTracker().onInputReceived();
+		if (ROUND34 || ROUND34_GUEST || ROUND35 || ROUND35B || ROUND35C || ROUND35C_SHOTS || ROUND36 || ROUND36_GUEST || ROUND37 || ROUND37_GUEST || ROUND38) {
+			DevMultiplayer.shotsOnly = ROUND35C_SHOTS;
+			DevMultiplayer.round36 = ROUND36 || ROUND36_GUEST;
+			DevMultiplayer.round37 = ROUND37 || ROUND37_GUEST || ROUND38;
+			DevMultiplayer.round38 = ROUND38;
+			if (!(ROUND35C ? DevSync.run50(minecraft, step++) : ROUND35B ? DevSync.run49(minecraft, step++) : ROUND35 ? DevSync.run(minecraft, step++)
+				: ROUND34 || ROUND35C_SHOTS || ROUND36 || ROUND37 || ROUND38 ? DevMultiplayer.host(minecraft, step++) : DevMultiplayer.guest(minecraft, step++))) {
+				finished = true;
+			}
+
+			InputForwarder.flush();
+			return;
+		}
+
 		if (STAINS_AND_PARRIES || LIGHT_AND_NETHER || HUD_AND_HURT || FIRE_AND_WHIPLASH || SPREAD_AND_RESPAWN || WATER_AND_PORTALS || OCEAN || THIRD_PERSON || FEEL_AND_LIGHT || EXPLOSIONS || RULES || PUNCHES || GROUND_AND_MOBS || INVENTORY_AND_HAND || BLOOD_AND_TURNING || PORTRAIT_AND_STRIKES || REACH_AND_LAUNCHES || PARRY_OTHERS || SANDBOX_ARM || ROUND18 || ROUND19 || ROUND20 || ROUND21 || ROUND22 || ROUND23 || ROUND24 || ROUND24B || ROUND24C || ROUND25 || ROUND25B || ROUND25C || ROUND25D || ROUND26 || ROUND27 || ROUND27B || ROUND28 || ROUND28B || ROUND29 || ROUND29B || ROUND29C || ROUND30 || ROUND31 || ROUND32 || ROUND33) {
 			punchWhenClose(minecraft, step);
 			if (ROUND33) {
@@ -3868,7 +3903,7 @@ final class DevDemo {
 			return String.format(Locale.ROOT, "Steve at %.2f %.2f %.2f, health %.1f, levitation %b", player.getX(), player.getY(), player.getZ(), player.getHealth(),
 				player.hasEffect(net.minecraft.world.effect.MobEffects.LEVITATION));
 		}).join();
-		log(label + ": " + state + ", V1 " + (V1State.fresh() ? "playing" : "not sending") + (UKPassthrough.v1Dead ? " (dead)" : ""));
+		log(label + ": " + state + ", V1 " + (V1State.fresh() ? "playing" : "not sending") + (Respawn.dead ? " (dead)" : ""));
 	}
 
 	private static void round30(final Minecraft minecraft, final int at) {
@@ -4180,7 +4215,7 @@ final class DevDemo {
 			case 2545 -> summonHusk(minecraft, false, 3.0);
 			case 2640 -> {
 				log("the last windup: mob " + dev.ukmc.ukpassthrough.MeleeWindups.lastWindupMob + " at tick " + dev.ukmc.ukpassthrough.MeleeWindups.lastWindupTick + ", "
-					+ dev.ukmc.ukpassthrough.MeleeWindups.windupTicks + " ticks set (ULTRAKILL's log says how long it could be parried)");
+					+ ModSettings.get().windupTicks + " ticks set (ULTRAKILL's log says how long it could be parried)");
 				command(minecraft, "kill @e[type=minecraft:husk]");
 				command(minecraft, "difficulty peaceful");
 				ModSettings.resetBalance();

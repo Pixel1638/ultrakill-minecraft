@@ -1,5 +1,6 @@
 package dev.ukmc.ukpassthrough;
 
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
@@ -10,23 +11,23 @@ import net.minecraft.world.phys.Vec3;
  * past their box at most); they only look further off at ULTRAKILL's wide field of view (125 degrees up and down on this PC,
  * Minecraft's is 70), and the user chose a shorter reach for V1: {@link #V1_SHARE} of it. The server only knows the player
  * where the client last put it, a tick or two behind V1 (Steve follows V1, which moves about twice as fast), so the reach is
- * measured from V1's feet as ULTRAKILL last said ({@link UKPassthrough#v1Feet}). Server thread.
+ * measured from V1's feet as that player's client last said (V1Players.feet). Server thread.
  */
 public final class MobReach {
 	/** Mob.DEFAULT_ATTACK_REACH: how far past its own box a mob's melee reaches, across (its box is widened that much). */
 	public static final double REACH = Math.sqrt(2.04) - 0.6;
-	/** The share of a mob's reach it has against V1 (the user's choice): 0.41 blocks past its box instead of 0.83. */
+	/**
+	 * The share of a mob's reach it has against V1 (the user's choice): 0.41 blocks past its box instead of 0.83. Each V1's is its
+	 * player's balance setting (round 30; ServerLink.reachShare).
+	 */
 	public static final double V1_SHARE = 0.5;
-	/** The share now (the client sets it from the balance settings, round 30; {@link #V1_SHARE} by default). */
-	public static volatile double v1Share = V1_SHARE;
 
 	private MobReach() {
 	}
 
-	/** The player's box at V1's feet now, or null if ULTRAKILL hasn't said where they are. */
+	/** The player's box at its V1's feet now, or null if its client hasn't said where they are. */
 	public static AABB v1Box(final Player player) {
-		java.util.function.Supplier<Vec3> feet = UKPassthrough.v1Feet;
-		Vec3 at = feet == null ? null : feet.get();
+		Vec3 at = V1Players.feet(player);
 		return at == null ? null : player.getBoundingBox().move(at.subtract(player.position()));
 	}
 

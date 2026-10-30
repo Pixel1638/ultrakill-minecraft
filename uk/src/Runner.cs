@@ -21,6 +21,9 @@ namespace UKPassthrough
         private int pingId;
         private float nextPing;
         private bool wasConnected;
+        /// <summary>ULTRAKILL's own frame rate and vsync while a debug cap holds it lower (round 35's test), else null.</summary>
+        private int? savedFrameRate;
+        private int savedVSync;
         private GUIStyle style;
 
         private void Awake()
@@ -141,6 +144,16 @@ namespace UKPassthrough
                 case "mobs":
                     this.arena.OnMobs(m);
                     break;
+                case "shapes":
+                    if (this.arena.InSandbox)
+                    {
+                        this.arena.Mobs.OnShapes(m);
+                    }
+
+                    break;
+                case "steveparry":
+                    SteveParry.OnClick(this.arena.InSandbox && !this.arena.V1Mode && this.arena.Watching);
+                    break;
                 case "light":
                     this.arena.OnLight(m);
                     break;
@@ -161,6 +174,22 @@ namespace UKPassthrough
                     break;
                 case "persp":
                     this.arena.ThirdPerson.OnPerspective(m);
+                    break;
+                case "eye":
+                    this.arena.SteveView.OnEye(m);
+                    break;
+                case "watched":
+                    this.arena.Infighting.OnWatched(m);
+                    break;
+                case "release":
+                    this.arena.Infighting.OnRelease(m);
+                    break;
+                case "adopt":
+                    if (this.arena.InSandbox)
+                    {
+                        this.arena.Infighting.OnAdopt(m);
+                    }
+
                     break;
                 case "hot":
                     if (this.arena.InSandbox)
@@ -225,6 +254,33 @@ namespace UKPassthrough
                     break;
                 case "progress":
                     Progression.OnProgress(m);
+                    break;
+                case "others":
+                    if (this.arena.InSandbox)
+                    {
+                        this.arena.Puppets.OnOthers(m);
+                    }
+
+                    break;
+                case "ghosts":
+                    if (this.arena.InSandbox)
+                    {
+                        this.arena.Ghosts.OnGhosts(m);
+                    }
+
+                    break;
+                case "ghostkill":
+                    this.arena.Mobs.OnGhostKill(m);
+                    break;
+                case "fx":
+                    if (this.arena.InSandbox)
+                    {
+                        this.arena.SharedShots.OnFx(m);
+                    }
+
+                    break;
+                case "fxshare":
+                    this.arena.SharedShots.Sharing = (bool?)m["on"] == true;
                     break;
                 case "terminal":
                     this.arena.Terminal.Open(MonoSingleton<NewMovement>.Instance, this.arena.Picture, this.arena.Driving);
@@ -365,6 +421,25 @@ namespace UKPassthrough
                         EnemyKeeper.SleepOn = ((int?)m["on"] ?? 1) != 0;
                         Plugin.Log.LogInfo("enemies: sleeping far from V1 " + (EnemyKeeper.SleepOn ? "on" : "off (as before round 33)"));
                     }
+                    else if ((string)m["what"] == "steveautoparry")
+                    {
+                        SteveParry.AutoParry = ((int?)m["on"] ?? 1) != 0;
+                        Plugin.Log.LogInfo("steve's parry: auto clicks " + (SteveParry.AutoParry ? "on" : "off"));
+                    }
+                    else if ((string)m["what"] == "stevesounds")
+                    {
+                        Plugin.Log.LogInfo(Patches.TakeSilenced());
+                    }
+                    else if ((string)m["what"] == "stevekill")
+                    {
+                        Infighting.SteveKillPush = (float?)m["push"] ?? Infighting.SteveKillPush;
+                        Plugin.Log.LogInfo("infighting: a killing blow from Steve pushes a Filth-type body " + Infighting.SteveKillPush + " of the hit's push");
+                    }
+                    else if ((string)m["what"] == "restartreload")
+                    {
+                        Patches.ReloadOnRestart = ((int?)m["on"] ?? 0) != 0;
+                        Plugin.Log.LogInfo("restart: " + (Patches.ReloadOnRestart ? "the Sandbox reloads (as before round 36)" : "from the Sandbox's checkpoint"));
+                    }
                     else if ((string)m["what"] == "targets")
                     {
                         this.arena.Infighting.ProbeTargets();
@@ -412,6 +487,53 @@ namespace UKPassthrough
                         Arena.CheckCamera = ((int?)m["check"] ?? 0) != 0;
                         Arena.OldRoll = ((int?)m["oldroll"] ?? 0) != 0;
                         Plugin.Log.LogInfo("camera check " + (Arena.CheckCamera ? "on" : "off") + ", roll sent " + (Arena.OldRoll ? "flipped, as before round 22" : "as it is"));
+                    }
+                    else if ((string)m["what"] == "magnets")
+                    {
+                        RenderProbe.Magnets();
+                    }
+                    else if ((string)m["what"] == "sharedshots")
+                    {
+                        SharedShots.Trace = ((int?)m["trace"] ?? (SharedShots.Trace ? 1 : 0)) != 0;
+                        Plugin.Log.LogInfo("shared shots: " + (this.arena.SharedShots.Sharing ? "shared" : "not shared") + ", " + this.arena.SharedShots.Counts);
+                    }
+                    else if ((string)m["what"] == "checkpointrooms")
+                    {
+                        Arena.KeepCheckpointRooms = ((int?)m["on"] ?? 1) != 0;
+                        Plugin.Log.LogInfo("checkpoint: its rooms " + (Arena.KeepCheckpointRooms ? "stay where they are" : "move with it, as before round 35c"));
+                    }
+                    else if ((string)m["what"] == "probecamera")
+                    {
+                        Layering.ProbeCamera = ((int?)m["on"] ?? 1) != 0;
+                    }
+                    else if ((string)m["what"] == "overlayatend")
+                    {
+                        Layering.OverlayAtEnd = ((int?)m["on"] ?? 1) != 0;
+                        Plugin.Log.LogInfo("picture: the overlay camera drawn " + (Layering.OverlayAtEnd ? "at the end of the frame" : "by Unity with the others, as before round 35"));
+                    }
+                    else if ((string)m["what"] == "fps")
+                    {
+                        // round 35's test: ULTRAKILL held to a low frame rate (cap 0 puts back what it had)
+                        int cap = (int?)m["cap"] ?? 0;
+                        if (cap > 0 && this.savedFrameRate == null)
+                        {
+                            this.savedFrameRate = Application.targetFrameRate;
+                            this.savedVSync = QualitySettings.vSyncCount;
+                        }
+
+                        if (cap > 0)
+                        {
+                            QualitySettings.vSyncCount = 0;
+                            Application.targetFrameRate = cap;
+                        }
+                        else if (this.savedFrameRate != null)
+                        {
+                            Application.targetFrameRate = this.savedFrameRate.Value;
+                            QualitySettings.vSyncCount = this.savedVSync;
+                            this.savedFrameRate = null;
+                        }
+
+                        Plugin.Log.LogInfo("fps: ULTRAKILL " + (cap > 0 ? "held to " + cap + " frames a second" : "back to its own frame rate (" + Application.targetFrameRate + ")"));
                     }
 
                     break;

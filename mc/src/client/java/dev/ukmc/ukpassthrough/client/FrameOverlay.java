@@ -29,15 +29,16 @@ import net.minecraft.resources.Identifier;
 import org.joml.Matrix3x2f;
 
 /**
- * ULTRAKILL's picture over Minecraft's frame while V1 drives: V1's arms and weapons, shots, explosions and
- * ULTRAKILL's HUD, and blood stains on Minecraft's blocks (multiplied into the frame, so they're lit like the block). The plugin writes each frame to the shared memory "Local\UKPassthroughFrame" (layout in
+ * ULTRAKILL's picture over Minecraft's frame while V1 drives (and since round 36 while Steve watches, without V1's arms and HUD:
+ * {@link Control#watching}): V1's arms and weapons, shots, explosions and ULTRAKILL's HUD, and blood stains on Minecraft's blocks (multiplied into the frame, so they're lit like the block). The plugin writes each frame to the shared memory "Local\UKPassthroughFrame" (layout in
  * uk/src/SharedFrame.cs): the picture, the stains as a plane of their own, and the Firestarter's gasoline, while there is any. Things behind Minecraft's blocks are already hidden there, because ULTRAKILL has
  * invisible copies of the blocks in its depth buffer, so here the picture only goes on top, with its alpha
  * premultiplied (glows add light, solid things cover). V1's picture for the inventory comes through the same shared memory
  * ({@link Portrait}). Render thread only.
  */
 public final class FrameOverlay {
-	private static final String NAME = "Local\\UKPassthroughFrame";
+	/** With another link port (two games on one PC, for testing round 34's multiplayer) the memory is that port's own. */
+	private static final String NAME = "Local\\UKPassthroughFrame" + (Integer.getInteger("ukpassthrough.port", 25600) == 25600 ? "" : "-" + Integer.getInteger("ukpassthrough.port", 25600));
 	static final int MAGIC = 0x46504B55;
 	static final int VERSION = 4;
 	private static final int SLOTS = 3;
@@ -56,6 +57,19 @@ public final class FrameOverlay {
 	static final RenderPipeline PIPELINE = RenderPipelinesAccessor.ukpassthrough$register(maskDebug(RenderPipeline.builder(RenderPipelinesAccessor.ukpassthrough$guiTexturedSnippet()))
 		.withLocation(Identifier.fromNamespaceAndPath(UKPassthrough.ID, "pipeline/ultrakill_picture"))
 		.withFragmentShader(Identifier.fromNamespaceAndPath(UKPassthrough.ID, "core/ultrakill_picture"))
+		.withBindGroupLayout(BindGroupLayouts.SAMPLER1)
+		.withBindGroupLayout(BindGroupLayouts.SAMPLER2)
+		.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
+		.build());
+	/**
+	 * The picture while Steve watches (round 37, the user: "enemies were showing through steves hand"): as {@link #PIPELINE}, left out where
+	 * Minecraft drew Steve's hand this frame (Sampler1, StainMask.heldView: the hand is drawn after the world, against a depth of its own,
+	 * so ULTRAKILL has nothing of it, and the picture went over it).
+	 */
+	static final RenderPipeline PIPELINE_HAND = RenderPipelinesAccessor.ukpassthrough$register(RenderPipeline.builder(RenderPipelinesAccessor.ukpassthrough$guiTexturedSnippet())
+		.withLocation(Identifier.fromNamespaceAndPath(UKPassthrough.ID, "pipeline/ultrakill_picture_hand"))
+		.withFragmentShader(Identifier.fromNamespaceAndPath(UKPassthrough.ID, "core/ultrakill_picture"))
+		.withShaderDefine("HAND_MASK")
 		.withBindGroupLayout(BindGroupLayouts.SAMPLER1)
 		.withBindGroupLayout(BindGroupLayouts.SAMPLER2)
 		.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
@@ -106,6 +120,41 @@ public final class FrameOverlay {
 	private static long lastPublished = -1L;
 	/** The texture holds a frame worth showing. */
 	private static boolean showing;
+	/** ULTRAKILL's frame number (Time.frameCount) of the picture in the texture, -1 if none. */
+	private static int shownFrame = -1;
+	/** This Minecraft frame's picture was already picked, before the camera was set ({@link #beforeWorld}). */
+	private static boolean picked;
+	/** Development (demo 54's before-and-after): false draws the picture over Steve's hand, as before round 37. */
+	static volatile boolean handMask = true;
+	/** Development (demo 48's before-and-after): false is the old way, the world drawn from ULTRAKILL's newest camera. */
+	public static volatile boolean syncCamera = true;
+	/** The stain mask is to be worked out before the GUI is drawn ({@link #beforeGui}). */
+	private static boolean composeKeep;
+	/** Development (demo 49's before-and-after): false works the stain mask out as the GUI is gathered, from the frame before's depth. */
+	static volatile boolean keepLate = true;
+	/** A new picture was copied this Minecraft frame (for {@link StainProbe}). */
+	private static boolean fresh;
+	/** How many frames the camera came from the shown picture's pose, and how many it couldn't (no pose kept for it). */
+	private static long synced;
+	private static long unsynced;
+	/** The shown picture's camera (Minecraft coordinates and degrees, as its slot says), for {@link #noteSlip} and Steve's view. */
+	private static double shownX, shownY, shownZ;
+	private static float shownYaw, shownPitch, shownRoll, shownFov;
+	/**
+	 * The shown picture was drawn from Minecraft's own camera while Steve watches (round 36, its slot's flag 8; its frame number is then the
+	 * camera's from {@link Control#sendEye}), not from V1's.
+	 */
+	private static boolean shownEye;
+	/** A picture from a camera sent this many cameras before the newest is too old to draw the world from. */
+	private static final int EYE_STALE = 60;
+	/** Development: frames shown while Steve watched, how many were drawn from the picture's camera, and how many cameras old the pictures were. */
+	private static long eyeFrames, eyeSynced, eyeAgeSum;
+	private static int eyeAgeMost;
+	private static int slipFrames;
+	private static float slipTurn, slipTurnMost;
+	private static double slipMoved, slipMovedMost;
+	/** How much older the camera used was than ULTRAKILL's newest (ms): what drawing from the picture's camera adds. */
+	private static double slipAge, slipAgeMost;
 	private static long copies;
 	private static long copyNanos;
 
@@ -119,30 +168,139 @@ public final class FrameOverlay {
 
 	/** At start-up, so the pipeline is registered before the shaders load (and gets compiled with Minecraft's). */
 	static void init() {
-		UKPassthrough.LOG.debug("ULTRAKILL picture pipelines: {}, {}, {}", PIPELINE.getLocation(), STAINS.getLocation(), OIL.getLocation());
+		UKPassthrough.LOG.debug("ULTRAKILL picture pipelines: {}, {}, {}, {}", PIPELINE.getLocation(), PIPELINE_HAND.getLocation(), STAINS.getLocation(), OIL.getLocation());
 		StainMask.init();
 	}
 
 	/** ULTRAKILL's gasoline is in the newest picture (its plane is drawn). */
 	static boolean oilShowing() {
-		return showing && showingOil;
+		return showing() && showingOil;
+	}
+
+	/**
+	 * The texture holds a picture to show now: one drawn from V1's camera while V1 drives, or from Minecraft's while Steve watches (round 36:
+	 * the last of the other kind stays in the shared memory for a moment after F7).
+	 */
+	private static boolean showing() {
+		return showing && shownEye == Control.watching();
+	}
+
+	/**
+	 * CameraMixin, as Minecraft sets its camera for the frame (before it draws the world): the newest picture is taken now, and the
+	 * camera is the one it was drawn from (round 35), so the world and the picture over it come from the same place. Until round 35
+	 * the world was drawn from ULTRAKILL's newest camera and the picture was a few of ULTRAKILL's frames older: at a low frame rate
+	 * there, blood stains and ULTRAKILL's enemies slid over Minecraft's world while V1 turned or moved. Null: draw from the newest.
+	 */
+	public static V1State.Pose beforeWorld() {
+		if (!Control.picture()) {
+			return null;
+		}
+
+		update();
+		picked = true;
+		if (!showing()) {
+			return null;
+		}
+
+		if (shownEye) {
+			// Steve watches (round 36): the picture was drawn from a camera this Minecraft sent (Control.sendEye), which its slot carries
+			// back; the world is drawn from it too, unless it's from too long ago (ULTRAKILL stalled)
+			int age = Control.eyeNumber() - shownFrame;
+			boolean use = syncCamera && ModSettings.get().pictureSync && age <= EYE_STALE;
+			eyeFrames++;
+			eyeSynced += use ? 1 : 0;
+			eyeAgeSum += age;
+			eyeAgeMost = Math.max(eyeAgeMost, age);
+			return use
+				? new V1State.Pose(shownX, shownY, shownZ, shownYaw, shownPitch, shownRoll, shownFov, shownX, shownY, shownZ, 0.0, 0.0, 0.0, shownX, shownY, shownZ, shownYaw,
+					shownPitch, shownRoll, shownFrame, System.nanoTime(), null)
+				: null;
+		}
+
+		V1State.Pose p = syncCamera && ModSettings.get().pictureSync ? V1State.forFrame(shownFrame) : null;
+		if (p != null) {
+			synced++;
+		} else {
+			unsynced++;
+		}
+
+		V1State.Pose used = p != null ? p : V1State.live();
+		noteSlip(used);
+		if (fresh && used != null && StainProbe.active()) {
+			StainProbe.measure(used, shownFrame, stainPixels, MemorySegment.ofAddress(texture.getPixels().getPointer()).reinterpret((long) width * height * 4L).asByteBuffer(), width, height);
+		}
+
+		fresh = false;
+		return p;
+	}
+
+	/** Development: how far the camera the world is drawn from is off the one the shown picture was drawn from (degrees, blocks). */
+	private static void noteSlip(final V1State.Pose used) {
+		if (used == null) {
+			return;
+		}
+
+		float yaw = Math.abs(net.minecraft.util.Mth.wrapDegrees(used.cyaw() - shownYaw));
+		float turn = (float) Math.sqrt(yaw * yaw + (used.cpitch() - shownPitch) * (used.cpitch() - shownPitch));
+		double moved = Math.sqrt((used.cx() - shownX) * (used.cx() - shownX) + (used.cy() - shownY) * (used.cy() - shownY) + (used.cz() - shownZ) * (used.cz() - shownZ));
+		slipFrames++;
+		slipTurn += turn;
+		slipTurnMost = Math.max(slipTurnMost, turn);
+		slipMoved += moved;
+		slipMovedMost = Math.max(slipMovedMost, moved);
+		V1State.Pose newest = V1State.live();
+		double age = newest == null ? 0.0 : Math.max(0L, newest.receivedNanos() - used.receivedNanos()) / 1.0e6;
+		slipAge += age;
+		slipAgeMost = Math.max(slipAgeMost, age);
+	}
+
+	/** Development: the camera's slip off the picture since the last call (mean and most, degrees and blocks), and starts again. */
+	static String takeSlip() {
+		String s = String.format(java.util.Locale.ROOT, "%d frames: turned %.2f degrees on average (most %.2f), moved %.3f blocks (most %.3f) away from the picture's camera; "
+			+ "the camera used %.1f ms older than ULTRAKILL's newest on average (most %.1f)", slipFrames, slipFrames == 0 ? 0.0 : slipTurn / slipFrames, slipTurnMost,
+			slipFrames == 0 ? 0.0 : slipMoved / slipFrames, slipMovedMost, slipFrames == 0 ? 0.0 : slipAge / slipFrames, slipAgeMost);
+		slipFrames = 0;
+		slipTurn = slipTurnMost = 0.0F;
+		slipMoved = slipMovedMost = 0.0;
+		slipAge = slipAgeMost = 0.0;
+		return s;
+	}
+
+	/** GameRendererMixin, after the world (and the item V1 holds) is drawn and before the GUI is: the stain mask from this frame's depth. */
+	public static void beforeGui() {
+		if (composeKeep) {
+			composeKeep = false;
+			StainMask.compose();
+		}
 	}
 
 	/** A HUD element, drawn just above Minecraft's own screen overlays (vignette, pumpkin, portal). */
 	static void extract(final GuiGraphicsExtractor graphics, final DeltaTracker delta) {
-		if (!Control.driving()) {
+		if (!Control.picture()) {
+			picked = false;
 			return;
 		}
 
-		update();
-		if (showing) {
+		// the picture the world's camera was set for (a newer one now would sit on the world drawn from an older camera)
+		if (!picked) {
+			update();
+		}
+
+		picked = false;
+		if (showing()) {
 			GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
 			GpuTextureView terrain = StainMask.terrainView();
 			GpuTextureView scene = StainMask.sceneView();
 			boolean blood = ModSettings.get().bloodStains;
 			if (showingOil || blood) {
-				// how much of them each pixel takes (none on mobs, some on grass near the ground): the world is drawn by now
-				StainMask.compose();
+				// how much of them each pixel takes (none on mobs, some on grass near the ground), from this frame's depth: in 26.3 the GUI
+				// is gathered before the world is drawn, so it's worked out once the world is (beforeGui), and before round 35 it was done
+				// here, from the frame before's depth: blood went by where mobs and plants had been
+				if (keepLate) {
+					composeKeep = true;
+				} else {
+					StainMask.compose();
+				}
 			}
 
 			GpuTextureView keep = StainMask.keepView();
@@ -157,7 +315,11 @@ public final class FrameOverlay {
 				blit(graphics, STAINS, new TextureSetup(stainsView, keep, scene, nearest, nearest, nearest));
 			}
 
-			blit(graphics, PIPELINE, new TextureSetup(texture.getTextureView(), terrain, scene, texture.getSampler(), nearest, nearest));
+			if (Control.watching() && handMask) {
+				blit(graphics, PIPELINE_HAND, new TextureSetup(texture.getTextureView(), StainMask.heldView(), scene, texture.getSampler(), nearest, nearest));
+			} else {
+				blit(graphics, PIPELINE, new TextureSetup(texture.getTextureView(), terrain, scene, texture.getSampler(), nearest, nearest));
+			}
 		}
 	}
 
@@ -208,7 +370,15 @@ public final class FrameOverlay {
 		VarHandle.acquireFence();
 		int w = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 8L);
 		int h = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 12L);
+		int frame = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 16L);
 		int flags = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 20L);
+		double px = m.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, header + 24L);
+		double py = m.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, header + 32L);
+		double pz = m.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, header + 40L);
+		float pyaw = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 48L);
+		float ppitch = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 52L);
+		float proll = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 56L);
+		float pfov = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 60L);
 		boolean bottomUp = (flags & 1) != 0;
 		if (w <= 0 || h <= 0 || (long)w * h * 4L > STAIN_OFFSET || (flags & 2) == 0) {
 			return;
@@ -245,6 +415,16 @@ public final class FrameOverlay {
 		showingOil = hasOil;
 		lastPublished = published;
 		showing = true;
+		fresh = true;
+		shownFrame = frame;
+		shownEye = (flags & 8) != 0;
+		shownX = px;
+		shownY = py;
+		shownZ = pz;
+		shownYaw = pyaw;
+		shownPitch = ppitch;
+		shownRoll = proll;
+		shownFov = pfov;
 		copies++;
 		copyNanos += System.nanoTime() - start;
 	}
@@ -293,7 +473,22 @@ public final class FrameOverlay {
 
 	/** How many frames were taken over and what that cost per frame on the render thread, for the dev demo's log. */
 	static String stats() {
-		return String.format(java.util.Locale.ROOT, "%d frames %dx%d, %.2f ms each to copy and upload", copies, width, height, copies == 0 ? 0.0 : copyNanos / 1.0e6 / copies);
+		return String.format(java.util.Locale.ROOT, "%d frames %dx%d, %.2f ms each to copy and upload; the world drawn from the picture's camera %d times, from the newest %d", copies, width,
+			height, copies == 0 ? 0.0 : copyNanos / 1.0e6 / copies, synced, unsynced);
+	}
+
+	/** Development (demo 52): Steve's view since the last call, and starts again. */
+	static String takeSteveStats() {
+		String s = String.format(java.util.Locale.ROOT, "%d frames shown while Steve watched, %d drawn from the picture's camera; the picture %.1f of Minecraft's cameras old on average (most %d)",
+			eyeFrames, eyeSynced, eyeFrames == 0 ? 0.0 : (double) eyeAgeSum / eyeFrames, eyeAgeMost);
+		eyeFrames = eyeSynced = eyeAgeSum = 0;
+		eyeAgeMost = 0;
+		return s;
+	}
+
+	/** ULTRAKILL's frame number of the picture shown now (while Steve watches, its camera's number), or -1. */
+	static int shownFrame() {
+		return showing() ? shownFrame : -1;
 	}
 
 	/** The shared memory, opened the first time it's asked for, or null if it can't be. */

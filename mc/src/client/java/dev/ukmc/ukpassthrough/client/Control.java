@@ -8,12 +8,14 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Who has the controls. In V1 mode (the default; F7 toggles it) ULTRAKILL moves the player and the camera and
  * gets the keyboard and mouse; Minecraft keeps Esc, T, / and F1-F12, its perspective key wherever it's bound, and Tab for the
  * inventory ({@link V1Inventory}).
- * With V1 mode off you are plain Steve, and V1 waits in ULTRAKILL until it comes back on at Steve's spot. Client
+ * With V1 mode off you are plain Steve, and V1 waits in ULTRAKILL until it comes back on at Steve's spot (since round 36 it waits
+ * at Steve's feet, unseen and unhurt, and ULTRAKILL's picture is still shown, drawn from Steve's camera: {@link #watching}). Client
  * thread.
  * <p>
  * Minecraft's perspective (first person, third person behind or in front) goes to ULTRAKILL, which draws its picture
@@ -26,6 +28,8 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
  */
 public final class Control {
 	private static boolean v1Mode = true;
+	/** V1 mode went off by itself on a server without the mod (comes back on leaving it). */
+	private static boolean v1ModeOffHere;
 	private static int announcedGeneration = -1;
 	private static int viewWidth;
 	private static int viewHeight;
@@ -37,6 +41,10 @@ public final class Control {
 	private static boolean pointerShown;
 	/** ULTRAKILL's pause menu is open (round 25: the settings menu opens ULTRAKILL's options there): Minecraft pauses too. */
 	private static volatile boolean ultrakillPaused;
+	/** Minecraft's camera goes to ULTRAKILL at most this often while Steve watches (round 36), and the last one's number and time. */
+	private static final long EYE_EVERY_NANOS = 4_000_000L;
+	private static int eyeNumber;
+	private static long eyeSentAt;
 
 	private Control() {
 	}
@@ -50,6 +58,81 @@ public final class Control {
 		Minecraft minecraft = Minecraft.getInstance();
 		UkLink link = UkLink.get();
 		return v1Mode && link != null && link.connected() && minecraft.level != null && minecraft.player != null && V1State.live() != null;
+	}
+
+	/**
+	 * Steve has the controls (V1 mode off) while ULTRAKILL is linked and in a world (round 36, the user's request: "the player who is steve
+	 * should still be able to see all the ultrakill stuff and see the other player as v1"): Minecraft's camera goes to ULTRAKILL every
+	 * frame ({@link #sendEye}), which draws its picture from there without V1's arms and HUD, and the picture is shown over Minecraft's
+	 * world as while V1 drives (FrameOverlay).
+	 */
+	public static boolean watching() {
+		Minecraft minecraft = Minecraft.getInstance();
+		UkLink link = UkLink.get();
+		return !v1Mode && link != null && link.connected() && minecraft.level != null && minecraft.player != null;
+	}
+
+	/** ULTRAKILL's picture goes over Minecraft's world: V1 drives, or Steve watches ({@link #watching}). */
+	public static boolean picture() {
+		return driving() || watching();
+	}
+
+	/**
+	 * CameraMixin, each frame while Steve watches: Minecraft's own camera for this frame ({"t":"eye","n":number,"p":[x,y,z],"r":[yaw,
+	 * pitch,roll],"fov":vertical degrees,"pl":[Steve's feet],"look":[yaw,pitch]}), at most 250 a second. ULTRAKILL draws its picture from it
+	 * and sends the number back with the picture ({@link FrameOverlay#beforeWorld}). Since round 37 the camera has Minecraft's view bob and
+	 * hurt tilt in it ({@code camera}: {x, y, z, yaw, pitch, roll}, SteveCamera), and the V1 waiting at Steve's feet in ULTRAKILL stands
+	 * there and looks where he looks (without the bob): ULTRAKILL's enemies hit it for him, and it parries for his left click.
+	 */
+	public static void sendEye(final double[] camera, final float fov, final Vec3 feet, final float lookYaw, final float lookPitch) {
+		long now = System.nanoTime();
+		if (now - eyeSentAt < EYE_EVERY_NANOS) {
+			return;
+		}
+
+		eyeSentAt = now;
+		int n = ++eyeNumber;
+		JsonObject m = UkLink.type("eye");
+		m.addProperty("n", n);
+		com.google.gson.JsonArray p = new com.google.gson.JsonArray();
+		p.add(camera[0]);
+		p.add(camera[1]);
+		p.add(camera[2]);
+		m.add("p", p);
+		com.google.gson.JsonArray r = new com.google.gson.JsonArray();
+		r.add((float) camera[3]);
+		r.add((float) camera[4]);
+		r.add((float) camera[5]);
+		m.add("r", r);
+		m.addProperty("fov", fov);
+		if (feet != null) {
+			com.google.gson.JsonArray f = new com.google.gson.JsonArray();
+			f.add(Math.round(feet.x * 1000.0) / 1000.0);
+			f.add(Math.round(feet.y * 1000.0) / 1000.0);
+			f.add(Math.round(feet.z * 1000.0) / 1000.0);
+			m.add("pl", f);
+		}
+
+		com.google.gson.JsonArray look = new com.google.gson.JsonArray();
+		look.add(lookYaw);
+		look.add(lookPitch);
+		m.add("look", look);
+		UkLink.get().send(m);
+	}
+
+	/**
+	 * MinecraftMixin: Steve's left click (round 37). While he watches it's a parry in ULTRAKILL too ({"t":"steveparry"}: the V1 standing in
+	 * for him punches with the Feedbacker, which only parries; uk/src/SteveParry.cs).
+	 */
+	public static void steveClicked() {
+		if (watching()) {
+			UkLink.get().send(UkLink.type("steveparry"));
+		}
+	}
+
+	/** The number of the newest camera sent to ULTRAKILL while Steve watches. */
+	public static int eyeNumber() {
+		return eyeNumber;
 	}
 
 	/**
@@ -145,9 +228,32 @@ public final class Control {
 	}
 
 	private static void toggle() {
+		if (!v1Mode && ServerLink.withoutMod()) {
+			UkLink.chat("§6This server hasn't ULTRAKILL Passthrough§r: V1 can't play here, you stay Steve");
+			return;
+		}
+
 		v1Mode = !v1Mode;
 		sendMode();
 		UkLink.chat(v1Mode ? "§aV1 mode on§r: ULTRAKILL has the controls (F7 for Steve)" : "§6V1 mode off§r: you're Steve (F7 for V1)");
+	}
+
+	/**
+	 * On a server without the mod (round 34) V1's hits, damage and explosions would reach nothing, and the server would pull its
+	 * dashes back as moving too fast: V1 mode goes off there, as F7 would, until the next world.
+	 */
+	private static void steveWithoutMod() {
+		if (v1Mode && ServerLink.withoutMod()) {
+			v1Mode = false;
+			v1ModeOffHere = true;
+			sendMode();
+			UkLink.chat("§6This server hasn't ULTRAKILL Passthrough§r: you play as Steve here");
+		} else if (v1ModeOffHere && Minecraft.getInstance().getConnection() == null) {
+			// out of that world: V1 mode as it was
+			v1ModeOffHere = false;
+			v1Mode = true;
+			sendMode();
+		}
 	}
 
 	/**
@@ -202,6 +308,7 @@ public final class Control {
 		}
 
 		sendPerspective(minecraft, link);
+		steveWithoutMod();
 		boolean driving = driving();
 		UKPassthrough.v1Driving = driving;
 		if (!link.connected()) {

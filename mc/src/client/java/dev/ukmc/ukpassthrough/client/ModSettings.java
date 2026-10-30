@@ -70,6 +70,15 @@ final class ModSettings {
 		/** Minecraft's light on V1's arms and body and on ULTRAKILL's enemies (rounds 10 and 22). */
 		boolean minecraftLight = true;
 		/**
+		 * Minecraft's world drawn from the camera ULTRAKILL drew the picture shown over it from (round 35, {@link FrameOverlay#beforeWorld}):
+		 * its enemies and blood stay put on the world; off, the world turns with ULTRAKILL's newest camera, a little sooner, and they slide.
+		 */
+		boolean pictureSync = true;
+		/** PvP (round 36, the user's request): other players can hurt this one, and it them, only while both have it on. */
+		boolean pvp;
+		/** The coin's ricochet goes for other players too (round 36; only where PvP is on for both), not only mobs and enemies. */
+		boolean coinsAtPlayers = true;
+		/**
 		 * Safe Building (round 30, the user's request, on by default; {@link PlacedBlocks}): the blocks the player placed stay through the mod's
 		 * explosions, slams, shattering and gasoline's fire.
 		 */
@@ -370,12 +379,13 @@ final class ModSettings {
 		}
 	}
 
-	/** What the server's side of the mod (mob windups and reach, Safe Building) reads of the settings. */
+	/**
+	 * Safe Building, which the server's side of the mod reads: on the player's own world (its integrated server, in this JVM) it's the
+	 * player's setting, the host's on a shared one; a dedicated server keeps it on. Mobs' windups and reach on V1 go to the server with
+	 * the client's state, per player (round 34: ServerLink).
+	 */
 	private static void applyServerSide() {
-		Values v = values;
-		PlacedBlocks.on = v.safeBuilding;
-		MeleeWindups.windupTicks = Math.clamp(v.windupTicks, 0, 40);
-		MobReach.v1Share = Math.clamp(v.mobReach, 0.0, 2.0);
+		PlacedBlocks.on = values.safeBuilding;
 	}
 
 	private static void send(final UkLink link) {
@@ -397,6 +407,7 @@ final class ModSettings {
 		m.addProperty("light", v.minecraftLight);
 		m.addProperty("prices", v.gunPrices);
 		m.addProperty("parry", v.parryDamage);
+		m.addProperty("coinplayers", v.coinsAtPlayers);
 		m.addProperty("lseq", ukLoadoutSeq);
 		if (!v.loadout.isEmpty() || !v.loadoutOrder.isEmpty() || !v.gunColors.isEmpty()) {
 			m.add("loadout", GSON.toJsonTree(v.loadout));

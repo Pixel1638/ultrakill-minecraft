@@ -144,6 +144,12 @@ final class SettingsScreen extends OptionsSubScreen {
 			slider("v1_damage", 25, 400, (int) Math.round(v.v1Damage * 100), n -> n + "%", n -> v.v1Damage = n / 100.0).createButton(options),
 			slider("damage_taken", 25, 400, (int) Math.round(v.damageTaken * 100), n -> n + "%", n -> v.damageTaken = n / 100.0).createButton(options));
 
+		// round 36, the user's request: players hurt each other only while both have PvP on; the coin's ricochet at players or not
+		this.list.addHeader(Component.translatable(KEY + "multiplayer"));
+		this.list.addSmall(
+			toggle("pvp", v.pvp, on -> v.pvp = on).createButton(options),
+			toggle("coin_players", v.coinsAtPlayers, on -> v.coinsAtPlayers = on).createButton(options));
+
 		this.list.addHeader(Component.translatable(KEY + "camera"));
 		this.list.addSmall(
 			slider("back", 0, 60, (int) Math.round(v.shoulderBack * 10), SettingsScreen::blocks, n -> v.shoulderBack = n / 10.0).createButton(options),
@@ -155,6 +161,8 @@ final class SettingsScreen extends OptionsSubScreen {
 		this.list.addSmall(
 			toggle("status_line", v.statusLine, on -> v.statusLine = on).createButton(options),
 			toggle("light", v.minecraftLight, on -> v.minecraftLight = on).createButton(options));
+		// round 35: the world drawn from the camera of ULTRAKILL's picture shown over it (FrameOverlay.beforeWorld)
+		this.list.addSmall(List.of(toggle("sync", v.pictureSync, on -> v.pictureSync = on).createButton(options)));
 	}
 
 	/** Development (the dev demo): the list scrolled to {@code amount} pixels (a big number: the bottom). */

@@ -44,6 +44,9 @@ namespace UKPassthrough
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private const string Mixed = "its materials' colours differ";
 
+        /// <summary>More enemies to light that have nothing ULTRAKILL's searches find: other players' enemies drawn here (<see cref="Ghosts"/>).</summary>
+        public static readonly HashSet<Transform> Extra = new HashSet<Transform>();
+
         private readonly Link link;
         private readonly Dictionary<int, Thing> things = new Dictionary<int, Thing>();
         /// <summary>Every renderer with Minecraft's light on its colour, to be put back.</summary>
@@ -177,6 +180,15 @@ namespace UKPassthrough
                 if (eid.GetComponentInParent<StandIn>() == null)
                 {
                     roots[eid.transform] = true;
+                }
+            }
+
+            Extra.RemoveWhere(t => t == null);
+            foreach (Transform t in Extra)
+            {
+                if (t.gameObject.activeInHierarchy)
+                {
+                    roots[t] = true;
                 }
             }
 

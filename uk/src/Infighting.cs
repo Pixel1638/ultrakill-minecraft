@@ -21,6 +21,13 @@ namespace UKPassthrough
     /// <item>Minecraft has an invisible entity for each of these enemies at its place and size ({"t":"ukenemies","e":[id, x, y, z,
     /// width, height, ...]}, feet in blocks, 20 a second), which its mobs target and hit; those hurts come back as {"t":"ukhurt"}
     /// (<see cref="OnHurt"/>) and are damage on the enemy here, as from another enemy.</item>
+    /// <item>Round 35 (online multiplayer): the entities are there whatever the setting (with it off Minecraft's mobs leave them
+    /// alone), for the other players: their ULTRAKILLs draw these enemies (<see cref="Ghosts"/>) and their V1s' hits on them come
+    /// back as "ukhurt" with "player". Whom an enemy goes for counts the other players' V1s too (<see cref="Decide"/>), and its
+    /// attacks on one hurt that player's V1 by what they'd do to V1 here (<see cref="AttackOnV1"/>).</item>
+    /// <item>Round 36: one another player's V1 is fighting stays awake when this V1 goes far (<see cref="OnWatched"/>), and goes to that
+    /// player's ULTRAKILL when this V1 is too far to keep it (<see cref="OnRelease"/>); one comes here the same way (<see cref="OnAdopt"/>).
+    /// While Steve has the controls (<see cref="Steve"/>) V1 isn't gone for.</item>
     /// <item>With the "fight Minecraft's mobs" setting off (round 25, <see cref="Settings.Infighting"/>) none of this: ULTRAKILL's enemies
     /// go for V1 as in ULTRAKILL, and Minecraft hears of none of them (its mobs have nothing to go for).</item>
     /// </list>
@@ -48,11 +55,42 @@ namespace UKPassthrough
         /// <summary>ULTRAKILL's force for a push of one block a tick from Minecraft (the inverse of MobHits.PUSH; the units come with Coords).</summary>
         private const float ForcePerPush = 20000f;
 
+        /// <summary>
+        /// The share of a hit's push that a killing blow from Steve gives the body of a Filth-type enemy (round 38, the user: "when the enemies
+        /// are killed by minecraft steve their ragdolls dont get launched quite as far"). Minecraft's knockback (0.4 blocks a tick out and 0.2
+        /// up) is a hard shove for ULTRAKILL, about a Feedbacker punch's, and ULTRAKILL throws a dying Filth-type body with ten times a hit's
+        /// force (Enemy.GetHurt): with a tenth, the body gets the push a living one would. Demo 56 measured the old push: a Stray's body 53
+        /// blocks across (its hips at 88 blocks a second), a Filth's 4.6; at 0.3, 6 to 9 and 0.3 to 3.5. Other enemies get no such
+        /// multiple and keep the whole push. Development: {"t":"debug","what":"stevekill","push":share}.
+        /// </summary>
+        public static float SteveKillPush { get; set; } = 0.1f;
+
+        /// <summary>How long a body Steve killed is watched for how far it goes (s, development: the "steve's kill" log line).</summary>
+        private const float WatchBodyFor = 3f;
+
         /// <summary>The enemy whose melee is meeting a stand-in right now (a patch on SwingCheck2), or null.</summary>
         public static EnemyIdentifier Swinging;
 
         /// <summary>The type of enemy whose shot is meeting a stand-in right now (a patch on Projectile), or null.</summary>
         public static EnemyType? Shooting;
+
+        /// <summary>
+        /// What the swing or shot meeting a stand-in right now would do to V1 (SwingCheck2's and Projectile's own damage on the player),
+        /// 0 if neither (patches on them): another player's V1 takes that much (round 35).
+        /// </summary>
+        public static float AttackOnV1;
+
+        /// <summary>
+        /// Another player whose V1 drives it (or this V1) is changed to only this much nearer than the one it's going for (units: 2 blocks),
+        /// not back and forth between two about as near.
+        /// </summary>
+        private const float PlayerMargin = 4f;
+        /// <summary>A change of target waits for the attack the enemy is in to end (round 35, the user's rule), but never longer than this (s).</summary>
+        private const float LongestWait = 3f;
+        /// <summary>A target is kept at least this long (s) before another nearer one takes over.</summary>
+        private const float KeepAtLeast = 1f;
+        /// <summary>An enemy that died here is still in the looks this long (s), so the other players' copies burst into gore (<see cref="Ghosts"/>).</summary>
+        private const float DeadLookFor = 0.5f;
 
         /// <summary>ULTRAKILL's enemies V1's weapons hit since the last frame (from the DeliverDamage patch).</summary>
         private static readonly HashSet<int> HitByV1 = new HashSet<int>();
@@ -61,10 +99,34 @@ namespace UKPassthrough
         private readonly Mobs mobs;
         private readonly Dictionary<int, Fighter> fighters = new Dictionary<int, Fighter>();
         private readonly List<int> gone = new List<int>();
+        /// <summary>Enemies that died here a moment ago, and until when their look still goes (unscaled time).</summary>
+        private readonly Dictionary<int, KeyValuePair<EnemyIdentifier, float>> dying = new Dictionary<int, KeyValuePair<EnemyIdentifier, float>>();
+        /// <summary>Enemies handed here from another player's ULTRAKILL (round 36): the health they had there, and the frame they were made in.</summary>
+        private readonly Dictionary<EnemyIdentifier, KeyValuePair<float, int>> adopted = new Dictionary<EnemyIdentifier, KeyValuePair<float, int>>();
+        /// <summary>Bodies of enemies Steve killed, watched for how far they go (development, round 38).</summary>
+        private readonly List<Body> bodies = new List<Body>();
         private float nextSend;
         private bool sentAny;
         /// <summary>The player is in creative or spectator in Minecraft (its "body" message says; survival until it does).</summary>
         private bool creative;
+
+        private sealed class Body
+        {
+            public EnemyIdentifier Eid;
+            public float Until;
+            /// <summary>Each part's place at the kill, and the farthest any went across and up from its own, the fastest, and which.</summary>
+            public Dictionary<Rigidbody, Vector3> Start;
+            public float Out;
+            public float Up;
+            public float Speed;
+            public string Farthest = "-";
+            public string Fastest = "-";
+            /// <summary>V1 (standing in for Steve) this far from the body at the kill (units), and whether the parts' layers collide with it.</summary>
+            public float FromV1;
+            public string HitsV1 = "-";
+            /// <summary>The body's colliders that were overlapping V1 when it went limp (-1: it wasn't set to pass V1).</summary>
+            public int Overlapping = -1;
+        }
 
         private sealed class Fighter
         {
@@ -72,15 +134,34 @@ namespace UKPassthrough
             public Collider[] Colliders;
             public float NextColliders;
             public float NextHunt;
-            /// <summary>The mob it's going for, or null (V1, or nothing in creative).</summary>
+            /// <summary>The stand-in it's going for (a mob, or since round 35 another player's V1), or null (this V1, or nothing).</summary>
             public StandIn Prey;
-            /// <summary>In survival: the mob that hurt it last, while V1 hasn't since.</summary>
+            /// <summary>The mob that hurt it last, while no player has since (in creative only until <see cref="GrudgeUntil"/>).</summary>
             public StandIn Grudge;
+            public float GrudgeUntil;
+            /// <summary>
+            /// Round 35: the player who hit it last, while no mob has since: -1 this V1, else the other player's entity id in Minecraft
+            /// (its stand-in here); 0 nobody.
+            /// </summary>
+            public int Shooter;
+            /// <summary>It's going for this V1 (ULTRAKILL's own targeting).</summary>
+            public bool OnV1;
+            /// <summary>When its target last changed, and since when a change has waited for its attack to end (-1: none waiting).</summary>
+            public float ChangedAt;
+            public float WaitingSince = -1f;
+            /// <summary>Its main Animator, which says whether it's in the middle of an attack (<see cref="Attacking"/>).</summary>
+            public Animator Anim;
             /// <summary>Its Ignore Player is set by creative here; its own setting from before.</summary>
             public bool IgnoringV1;
             public bool OwnIgnorePlayer;
             public Bounds Box;
         }
+
+        /// <summary>
+        /// What an attack of ULTRAKILL's enemies that met another player's stand-in would do to V1: the swing's or shot's own damage on the
+        /// player, else ten times what it did to the stand-in (its explosions and beams do a tenth of theirs to enemies).
+        /// </summary>
+        public static float V1DamageOf(float onEnemy) => AttackOnV1 > 0f ? AttackOnV1 : onEnemy * 10f;
 
         public Infighting(Link link, Mobs mobs)
         {
@@ -92,6 +173,59 @@ namespace UKPassthrough
 
         /// <summary>The player is in creative or spectator in Minecraft: V1 is left alone and takes no damage (<see cref="Patches"/>).</summary>
         public bool Creative => this.creative;
+
+        /// <summary>
+        /// V1 mode is off (round 36): V1 waits at Steve's feet. Since round 37 it stands in for Steve there, and ULTRAKILL's enemies go for
+        /// it as for V1 (their hits are Steve's, Patches). Set by Arena every frame.
+        /// </summary>
+        public bool Steve { get; set; }
+
+        /// <summary>Development (SteveParry.AutoParry): one of the enemies within <paramref name="units"/> of <paramref name="at"/> can be parried now.</summary>
+        public bool AnyParryableNear(Vector3 at, float units)
+        {
+            foreach (Fighter f in this.fighters.Values)
+            {
+                Enemy body = f.Eid != null ? f.Eid.GetComponent<Enemy>() : null;
+                if (body != null && (body.parryable || body.partiallyParryable) && Vector3.Distance(Centre(f), at) < units)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Which of ULTRAKILL's enemies hurt the V1 at <paramref name="at"/> (round 37, for Steve's damage in Minecraft): the one whose melee
+        /// it is, else the nearest going for V1, else the nearest; 0 if none.
+        /// </summary>
+        public int AttackerOfV1(Vector3 at)
+        {
+            if (Swinging != null)
+            {
+                return Swinging.GetInstanceID();
+            }
+
+            int best = 0;
+            float bestScore = float.MaxValue;
+            foreach (KeyValuePair<int, Fighter> pair in this.fighters)
+            {
+                EnemyIdentifier eid = pair.Value.Eid;
+                if (eid == null || eid.dead)
+                {
+                    continue;
+                }
+
+                float score = Vector3.Distance(Centre(pair.Value), at) + (pair.Value.OnV1 ? 0f : 1000f);
+                if (score < bestScore)
+                {
+                    best = pair.Key;
+                    bestScore = score;
+                }
+            }
+
+            return best;
+        }
 
         /// <summary>Minecraft has said the game mode since this ULTRAKILL started (<see cref="Cheats"/> waits for it).</summary>
         public bool GameModeKnown { get; private set; }
@@ -126,21 +260,16 @@ namespace UKPassthrough
             }
 
             this.Track();
+            this.WatchBodies();
+            this.AdoptedHealth();
             bool fight = Settings.Infighting;
+            NewMovement player = MonoSingleton<NewMovement>.Instance;
+            // this V1 is one of the players its enemies go for, unless it's in creative (or lies dead); with Steve at the controls it waits at
+            // his feet and stands in for him (round 37: "enemies should be able to attack steve")
+            bool v1 = !this.creative && player != null && !player.dead;
             foreach (Fighter f in this.fighters.Values)
             {
-                if (!fight)
-                {
-                    this.Peace(f);
-                }
-                else if (this.creative)
-                {
-                    this.HuntMobs(f);
-                }
-                else
-                {
-                    this.FightBack(f);
-                }
+                this.Decide(f, fight, v1, player);
             }
 
             HitByV1.Clear();
@@ -153,17 +282,222 @@ namespace UKPassthrough
         }
 
         /// <summary>
-        /// No fights with Minecraft's mobs (the setting): ULTRAKILL's own targeting, V1, in survival; in creative V1 is left alone all
-        /// the same, so with no mob to go for it waits (round 25c, the user's report: it went for V1 in creative).
+        /// Whom one of ULTRAKILL's enemies goes for, every frame (round 35 put the players in, the user's rule: "the nearest player, or the
+        /// last person who shot them provided they aren't actively attacking the other player"):
+        /// <list type="number">
+        /// <item>whoever hurt it last: a player (this V1, or another player's V1 here, <see cref="OnHurt"/>), or with fights on a Minecraft
+        /// mob (in creative only for <see cref="GrudgeFor"/>), while that one lives and is near;</item>
+        /// <item>else the nearest player with V1 in control (this V1 unless in creative; other players' stand-ins, flag 32), changing to
+        /// another only when that one is <see cref="PlayerMargin"/> nearer;</item>
+        /// <item>else, with fights on, the nearest of Minecraft's mobs it sees (in creative, where it leaves this V1 alone);</item>
+        /// <item>else nothing: it waits (in creative, with no player or mob about; round 25c).</item>
+        /// </list>
+        /// A change waits while the enemy is in the middle of an attack (<see cref="Attacking"/>), up to <see cref="LongestWait"/>.
         /// </summary>
-        private void Peace(Fighter f)
+        private void Decide(Fighter f, bool fight, bool v1, NewMovement player)
         {
-            this.IgnoreV1(f, this.creative);
-            f.Grudge = null;
-            if (f.Prey != null)
+            EnemyIdentifier eid = f.Eid;
+            int id = eid.GetInstanceID();
+            if (HitByV1.Contains(id))
             {
-                this.Release(f);
+                if (f.Grudge != null || f.Shooter != -1)
+                {
+                    Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + id + " was hurt by V1: it goes for V1");
+                }
+
+                f.Shooter = -1;
+                f.Grudge = null;
             }
+
+            // 1. whoever hurt it last
+            bool wantV1 = false;
+            StandIn want = null;
+            if (f.Shooter == -1)
+            {
+                wantV1 = v1;
+            }
+            else if (f.Shooter > 0)
+            {
+                StandIn s = this.mobs.Get(f.Shooter);
+                if (IsPlayer(s) && Near(f, s))
+                {
+                    want = s;
+                }
+                else
+                {
+                    Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + id + "'s player " + f.Shooter + " is gone or far: it goes for the nearest player");
+                    f.Shooter = 0;
+                }
+            }
+
+            if (!wantV1 && want == null && f.Grudge != null)
+            {
+                if (fight && Near(f, f.Grudge) && Time.time < f.GrudgeUntil)
+                {
+                    want = f.Grudge;
+                }
+                else
+                {
+                    Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + id + "'s mob " + f.Grudge.Id + " is " + (f.Grudge.Eid.dead ? "dead" : "gone, far or forgiven") + ": it goes for the nearest player");
+                    f.Grudge = null;
+                }
+            }
+
+            // 2. the nearest player
+            if (!wantV1 && want == null)
+            {
+                this.NearestPlayer(f, v1, player, out wantV1, out want);
+            }
+
+            // 3. with fights on, the nearest mob it sees (looked for twice a second, kept meanwhile)
+            if (!wantV1 && want == null && fight)
+            {
+                bool hunting = f.Prey != null && !IsPlayer(f.Prey) && Near(f, f.Prey);
+                if (hunting && Time.time < f.NextHunt)
+                {
+                    want = f.Prey;
+                }
+                else
+                {
+                    f.NextHunt = Time.time + HuntEvery;
+                    want = hunting ? f.Prey : this.Nearest(f);
+                }
+            }
+
+            // a change waits for the attack it's in (and a new target is kept a moment)
+            bool change = wantV1 != f.OnV1 || want != f.Prey;
+            bool started = f.ChangedAt > 0f;
+            bool currentGood = f.OnV1 ? v1 : f.Prey != null && Near(f, f.Prey);
+            if (!change)
+            {
+                f.WaitingSince = -1f;
+            }
+            else if (started && currentGood && (Time.time - f.ChangedAt < KeepAtLeast || Attacking(f)))
+            {
+                if (f.WaitingSince < 0f)
+                {
+                    f.WaitingSince = Time.time;
+                }
+
+                if (Time.time - f.WaitingSince < LongestWait)
+                {
+                    wantV1 = f.OnV1;
+                    want = f.Prey;
+                    change = false;
+                }
+            }
+
+            if (change)
+            {
+                // why, for the log: how far it and this V1 are, whether it hit it last, how long the change waited
+                Vector3 eye = Centre(f);
+                string why = "";
+                if (wantV1 || want != null)
+                {
+                    why += ", " + (Vector3.Distance(eye, wantV1 ? player.transform.position : want.BodyBox.transform.position) / Coords.Scale).ToString("0.0") + " blocks off";
+                }
+
+                if (!wantV1 && player != null)
+                {
+                    why += ", V1 " + (Vector3.Distance(eye, player.transform.position) / Coords.Scale).ToString("0.0") + " blocks off";
+                }
+
+                if ((wantV1 && f.Shooter == -1) || (want != null && f.Shooter == want.Id))
+                {
+                    why += ", which hit it last";
+                }
+
+                if (f.WaitingSince >= 0f)
+                {
+                    why += " (after waiting " + (Time.time - f.WaitingSince).ToString("0.00") + " s for its attack to end)";
+                }
+
+                f.ChangedAt = Time.time;
+                f.WaitingSince = -1f;
+                Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + id + " goes for " + (wantV1 ? "V1" : want == null ? "nothing: it waits" : IsPlayer(want) ? "player " + want.Id + "'s V1" : "mob " + want.Id) + why);
+            }
+            else if (f.ChangedAt <= 0f)
+            {
+                f.ChangedAt = Time.time;
+            }
+
+            f.OnV1 = wantV1;
+            if (wantV1)
+            {
+                // ULTRAKILL's own targeting
+                this.IgnoreV1(f, false);
+                if (f.Prey != null)
+                {
+                    this.Release(f);
+                }
+            }
+            else if (want != null)
+            {
+                this.IgnoreV1(f, this.creative);
+                this.Chase(f, want);
+            }
+            else
+            {
+                this.IgnoreV1(f, true);
+                if (f.Prey != null)
+                {
+                    this.Release(f);
+                }
+            }
+        }
+
+        /// <summary>Another player's stand-in with that player's V1 in control (flag 32), alive.</summary>
+        private static bool IsPlayer(StandIn s) => s != null && s.Player && s.V1 && !s.Eid.dead;
+
+        /// <summary>The nearest player with V1 in control: this V1 (if it may be gone for) or another player's stand-in; the current one kept unless another is clearly nearer.</summary>
+        private void NearestPlayer(Fighter f, bool v1, NewMovement player, out bool wantV1, out StandIn want)
+        {
+            Vector3 eye = Centre(f);
+            wantV1 = false;
+            want = null;
+            float best = KeepRange;
+            if (v1)
+            {
+                wantV1 = true;
+                best = Vector3.Distance(eye, player.transform.position) - (f.OnV1 ? PlayerMargin : 0f);
+            }
+
+            foreach (StandIn s in this.mobs.All)
+            {
+                if (!IsPlayer(s))
+                {
+                    continue;
+                }
+
+                float d = Vector3.Distance(eye, s.BodyBox.transform.position) - (f.Prey == s ? PlayerMargin : 0f);
+                if (d < best)
+                {
+                    best = d;
+                    wantV1 = false;
+                    want = s;
+                }
+            }
+        }
+
+        /// <summary>
+        /// In the middle of an attack, as far as can be told for any enemy: its main Animator plays a state that doesn't loop (an attack, a
+        /// windup) and hasn't reached its end. Walking, running and standing loop.
+        /// </summary>
+        private static bool Attacking(Fighter f)
+        {
+            if (f.Anim == null)
+            {
+                f.Anim = f.Eid.GetComponentInChildren<Animator>();
+            }
+
+            Animator anim = f.Anim;
+            if (anim == null || !anim.isActiveAndEnabled || anim.runtimeAnimatorController == null)
+            {
+                return false;
+            }
+
+            AnimatorStateInfo info = anim.GetCurrentAnimatorStateInfo(0);
+            return !info.loop && info.normalizedTime < 1f;
         }
 
         /// <summary>ULTRAKILL's living enemies (not the stand-ins), as the enemy tracker has them.</summary>
@@ -202,73 +536,14 @@ namespace UKPassthrough
 
             foreach (int id in this.gone)
             {
+                EnemyIdentifier eid = this.fighters[id].Eid;
+                if (eid != null && eid.dead)
+                {
+                    // the other players' copies of it burst into gore (Ghosts)
+                    this.dying[id] = new KeyValuePair<EnemyIdentifier, float>(eid, Time.unscaledTime + DeadLookFor);
+                }
+
                 this.fighters.Remove(id);
-            }
-        }
-
-        /// <summary>
-        /// Creative: the mob it's after while that lives and is near, else the nearest it sees, else nothing; V1 is ignored all along.
-        /// </summary>
-        private void HuntMobs(Fighter f)
-        {
-            EnemyIdentifier eid = f.Eid;
-            this.IgnoreV1(f, true);
-            f.Grudge = null;
-            bool lost = f.Prey != null && !Near(f, f.Prey);
-            if (!lost && Time.time < f.NextHunt)
-            {
-                if (f.Prey != null)
-                {
-                    this.Chase(f, f.Prey);
-                }
-
-                return;
-            }
-
-            f.NextHunt = Time.time + HuntEvery;
-            StandIn prey = !lost && f.Prey != null ? f.Prey : this.Nearest(f);
-            if (prey != null)
-            {
-                if (prey != f.Prey)
-                {
-                    Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + eid.GetInstanceID() + " goes for mob " + prey.Id);
-                }
-
-                this.Chase(f, prey);
-            }
-            else if (f.Prey != null)
-            {
-                Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + eid.GetInstanceID() + " sees no mob to go for: it waits (V1 is in creative)");
-                this.Release(f);
-            }
-        }
-
-        /// <summary>
-        /// Survival: V1 (ULTRAKILL's own targeting), or the mob that hurt it last while that lives and is near; a hit from V1 since
-        /// makes it V1's again.
-        /// </summary>
-        private void FightBack(Fighter f)
-        {
-            EnemyIdentifier eid = f.Eid;
-            this.IgnoreV1(f, false);
-            if (f.Grudge != null && HitByV1.Contains(eid.GetInstanceID()))
-            {
-                Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + eid.GetInstanceID() + " was hurt by V1: it goes for V1 again");
-                f.Grudge = null;
-            }
-            else if (f.Grudge != null && !Near(f, f.Grudge))
-            {
-                Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + eid.GetInstanceID() + "'s mob " + f.Grudge.Id + " is " + (f.Grudge.Eid.dead ? "dead" : "gone") + ": it goes for V1 again");
-                f.Grudge = null;
-            }
-
-            if (f.Grudge != null)
-            {
-                this.Chase(f, f.Grudge);
-            }
-            else if (f.Prey != null)
-            {
-                this.Release(f);
             }
         }
 
@@ -307,7 +582,8 @@ namespace UKPassthrough
             float bestDistance = HuntRange;
             foreach (StandIn s in this.mobs.All)
             {
-                if (s == null || s.Eid.dead)
+                // Minecraft's mobs only: players are gone for as players, and ULTRAKILL's enemies (another player's) aren't fought
+                if (s == null || s.Eid.dead || s.Player || s.Ghost)
                 {
                     continue;
                 }
@@ -361,18 +637,30 @@ namespace UKPassthrough
         /// <summary>Where it looks from: the middle of its box (an enemy's own transform is at its feet).</summary>
         private static Vector3 Centre(Fighter f) => f.Box.size != Vector3.zero ? f.Box.center : f.Eid.GetCenter().position;
 
-        /// <summary>The enemies to Minecraft, at their boxes' size; one empty list after the last goes (or the fights are off).</summary>
+        /// <summary>
+        /// The enemies to Minecraft, at their boxes' size, whether its mobs fight them (round 35: sent whatever the setting, for the other
+        /// players; with "fight":false Minecraft's mobs leave them alone), and while other players' V1s are near, how each looks
+        /// (<see cref="Ghosts.Look"/>; one that just died too, once more). One empty list after the last goes.
+        /// </summary>
         private void Send(bool fight)
         {
             var e = new JArray();
+            var looks = new JArray();
+            // only another player's ULTRAKILL draws them, and only while that player's V1 is near (and drawn here), or (round 36) one that
+            // another V1 is fighting, which may be handed to it
+            bool others = Arena.Current != null && Arena.Current.Puppets.Count > 0;
             foreach (KeyValuePair<int, Fighter> pair in this.fighters)
             {
-                if (!fight)
+                Fighter f = pair.Value;
+                if (others || EnemyKeeper.Watched.Contains(pair.Key))
                 {
-                    break;
+                    JObject look = Ghosts.Look(pair.Key, f.Eid, false);
+                    if (look != null)
+                    {
+                        looks.Add(look);
+                    }
                 }
 
-                Fighter f = pair.Value;
                 f.Box = this.Box(f);
                 Bounds b = f.Box;
                 Coords.ToMinecraft(new Vector3(b.center.x, b.min.y, b.center.z), out double x, out double y, out double z);
@@ -384,13 +672,35 @@ namespace UKPassthrough
                 e.Add(System.Math.Round(Mathf.Clamp(b.size.y / Coords.Scale, 0.3f, 12f), 2));
             }
 
-            if (e.Count == 0 && !this.sentAny)
+            this.gone.Clear();
+            foreach (KeyValuePair<int, KeyValuePair<EnemyIdentifier, float>> d in this.dying)
+            {
+                if (Time.unscaledTime > d.Value.Value || d.Value.Key == null)
+                {
+                    this.gone.Add(d.Key);
+                }
+                else if (others)
+                {
+                    JObject look = Ghosts.Look(d.Key, d.Value.Key, true);
+                    if (look != null)
+                    {
+                        looks.Add(look);
+                    }
+                }
+            }
+
+            foreach (int id in this.gone)
+            {
+                this.dying.Remove(id);
+            }
+
+            if (e.Count == 0 && looks.Count == 0 && !this.sentAny)
             {
                 return;
             }
 
-            this.link.Send(new JObject { ["t"] = "ukenemies", ["e"] = e });
-            this.sentAny = e.Count > 0;
+            this.link.Send(new JObject { ["t"] = "ukenemies", ["e"] = e, ["fight"] = fight, ["look"] = looks });
+            this.sentAny = e.Count > 0 || looks.Count > 0;
         }
 
         /// <summary>The enemy's box: its hitboxes and its own collider together (refreshed every 2 s: limbs come off).</summary>
@@ -455,24 +765,320 @@ namespace UKPassthrough
             bool explosion = (bool?)m["explosion"] ?? false;
             EnemyIdentifier eid = f.Eid;
             float before = eid.health;
+            int by = (int?)m["by"] ?? 0;
+            bool player = (bool?)m["player"] ?? false;
+            // a player as Steve (the server says so since round 38; "self": this player): a killing blow pushes the body only a little
+            bool steve = player && (((bool?)m["steve"] ?? false) || ((bool?)m["self"] ?? false));
+            Enemy husk = eid.GetComponent<Enemy>();
+            if (steve && husk != null && husk.IsZombie() && Lethal(eid, damage))
+            {
+                force *= SteveKillPush;
+            }
+
+            Vector3 from = eid.transform.position;
+            // as from another enemy whoever it was: a weapon's hitter would give this V1 the style for another player's hit
             eid.hitter = "enemy";
             eid.DeliverDamage(eid.gameObject, force, Centre(f), damage, false, 0f, null, false, explosion);
-            int by = (int?)m["by"] ?? 0;
-            Plugin.Log.LogInfo("infighting: Minecraft's mob " + by + " hurt " + eid.enemyType + " " + id + " for " + damage.ToString("0.###") + " (health " + before.ToString("0.##") + " -> " + eid.health.ToString("0.##") + (eid.dead ? ", dead" : "") + ")");
+            if (steve && eid.dead && before > 0f)
+            {
+                var body = new Body { Eid = eid, Until = Time.time + WatchBodyFor, Start = new Dictionary<Rigidbody, Vector3>(), Overlapping = LastPassOverlapping };
+                LastPassOverlapping = -1;
+                foreach (Rigidbody part in eid.GetComponentsInChildren<Rigidbody>())
+                {
+                    body.Start[part] = part.position;
+                }
+
+                NewMovement v1 = MonoSingleton<NewMovement>.Instance;
+                if (v1 != null)
+                {
+                    body.FromV1 = Vector3.Distance(v1.transform.position, from);
+                    var layers = new HashSet<int>();
+                    foreach (Rigidbody part in body.Start.Keys)
+                    {
+                        layers.Add(part.gameObject.layer);
+                    }
+
+                    var hits = new List<string>();
+                    foreach (int layer in layers)
+                    {
+                        hits.Add(LayerMask.LayerToName(layer) + (Physics.GetIgnoreLayerCollision(layer, v1.gameObject.layer) ? " no" : " yes"));
+                    }
+
+                    body.HitsV1 = string.Join(", ", hits);
+                }
+
+                this.bodies.Add(body);
+            }
+
+            Plugin.Log.LogInfo("infighting: " + (player ? ((bool?)m["self"] ?? false) ? "this player as Steve" : "player " + by : "Minecraft's mob " + by) + " hurt " + eid.enemyType + " " + id + " for " + damage.ToString("0.###")
+                + " (health " + before.ToString("0.##") + " -> " + eid.health.ToString("0.##") + (eid.dead ? ", dead" : "") + ")");
+            if (player)
+            {
+                // this player as Steve (round 37, "self": his sword or arrow): the enemy goes for the V1 standing in for him
+                if ((bool?)m["self"] ?? false)
+                {
+                    f.Shooter = eid.dead ? 0 : -1;
+                    f.Grudge = null;
+                    return;
+                }
+
+                // another player's V1 (round 35), or since round 37 another player as Steve: its kill is its own (style there), or the enemy
+                // goes for that player from now on
+                if (eid.dead)
+                {
+                    this.link.Send(new JObject { ["t"] = "ukkilled", ["id"] = id, ["by"] = by });
+                }
+                else
+                {
+                    f.Shooter = by;
+                    f.Grudge = null;
+                }
+
+                return;
+            }
+
             StandIn attacker = this.mobs.Get(by);
             if (eid.dead || attacker == null || attacker.Eid.dead)
             {
                 return;
             }
 
-            if (!this.creative && f.Grudge != attacker)
+            if (f.Grudge != attacker)
             {
                 Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + id + " goes for mob " + by + ", which hurt it");
-                f.Grudge = attacker;
             }
 
-            this.Chase(f, attacker);
-            f.NextHunt = Time.time + GrudgeFor;
+            // whoever hurt it last (Decide): in creative only for a moment, then the nearest again
+            f.Grudge = attacker;
+            f.GrudgeUntil = this.creative ? Time.time + GrudgeFor : float.MaxValue;
+            f.Shooter = 0;
+        }
+
+        /// <summary>
+        /// The colliders of <paramref name="body"/> no longer meet V1's (round 38, <see cref="Patches"/>: a body that goes limp while V1 stands
+        /// in for Steve). Returns how many of the body's colliders were overlapping V1 then (development, for the "steve's kill" line).
+        /// </summary>
+        public static int PassV1(GameObject body)
+        {
+            NewMovement v1 = MonoSingleton<NewMovement>.Instance;
+            if (v1 == null || body == null)
+            {
+                return 0;
+            }
+
+            int overlapping = 0;
+            Collider[] own = v1.GetComponentsInChildren<Collider>(true);
+            foreach (Collider part in body.GetComponentsInChildren<Collider>(true))
+            {
+                if (part.isTrigger)
+                {
+                    continue;
+                }
+
+                bool overlaps = false;
+                foreach (Collider mine in own)
+                {
+                    if (mine.isTrigger)
+                    {
+                        continue;
+                    }
+
+                    overlaps |= part.enabled && mine.enabled && Physics.ComputePenetration(part, part.transform.position, part.transform.rotation, mine, mine.transform.position, mine.transform.rotation, out _, out _);
+                    Physics.IgnoreCollision(part, mine, true);
+                }
+
+                overlapping += overlaps ? 1 : 0;
+            }
+
+            LastPassOverlapping = overlapping;
+            return overlapping;
+        }
+
+        /// <summary>Development: how many colliders of the last body <see cref="PassV1"/> took were overlapping V1 then.</summary>
+        public static int LastPassOverlapping = -1;
+
+        /// <summary>Whether <paramref name="damage"/> kills <paramref name="eid"/>, as Enemy.GetHurt counts it (a Filth-type enemy off the ground takes half again).</summary>
+        private static bool Lethal(EnemyIdentifier eid, float damage)
+        {
+            Enemy body = eid.GetComponent<Enemy>();
+            float bonus = body != null && body.IsZombie() && !body.grounded ? 1.5f : 1f;
+            return damage * bonus >= eid.health;
+        }
+
+        /// <summary>Development (round 38): how far the bodies of the enemies Steve killed went in their first seconds, to the log.</summary>
+        private void WatchBodies()
+        {
+            for (int i = this.bodies.Count - 1; i >= 0; i--)
+            {
+                Body b = this.bodies[i];
+                foreach (KeyValuePair<Rigidbody, Vector3> pair in b.Start)
+                {
+                    Rigidbody part = pair.Key;
+                    if (part == null)
+                    {
+                        continue;
+                    }
+
+                    Vector3 d = part.position - pair.Value;
+                    float across = new Vector2(d.x, d.z).magnitude;
+                    if (across > b.Out)
+                    {
+                        b.Out = across;
+                        b.Farthest = part.name;
+                    }
+
+                    b.Up = Mathf.Max(b.Up, d.y);
+                    if (!part.isKinematic && part.velocity.magnitude > b.Speed)
+                    {
+                        b.Speed = part.velocity.magnitude;
+                        b.Fastest = part.name;
+                    }
+                }
+
+                if (b.Eid == null || Time.time >= b.Until)
+                {
+                    Plugin.Log.LogInfo("infighting: steve's kill: of its " + b.Start.Count + " parts, the farthest (" + b.Farthest + ") went " + (b.Out / Coords.Scale).ToString("0.0") + " blocks across, the highest "
+                        + (b.Up / Coords.Scale).ToString("0.0") + " up, the fastest (" + b.Fastest + ") " + (b.Speed / Coords.Scale).ToString("0") + " blocks a second; V1 was "
+                        + (b.FromV1 / Coords.Scale).ToString("0.0") + " blocks off (parts that collide with it: " + b.HitsV1 + (b.Overlapping < 0 ? "; not set to pass it" : "; set to pass it, " + b.Overlapping + " overlapping it then") + "); push " + SteveKillPush.ToString("0.##"));
+                    this.bodies.RemoveAt(i);
+                }
+            }
+        }
+
+        /// <summary>
+        /// {"t":"watched","ids":[...]} (round 36): the enemies here another player's V1 is fighting. They don't sleep however far this V1 goes
+        /// (<see cref="EnemyKeeper.Watched"/>), and their looks go out whether or not that V1 is drawn here; if this V1 goes too far from one,
+        /// Minecraft hands it to that player (<see cref="OnRelease"/>).
+        /// </summary>
+        public void OnWatched(JObject m)
+        {
+            var ids = new HashSet<int>();
+            if (m["ids"] is JArray a)
+            {
+                foreach (JToken t in a)
+                {
+                    ids.Add((int)t);
+                }
+            }
+
+            if (!ids.SetEquals(EnemyKeeper.Watched))
+            {
+                Plugin.Log.LogInfo("infighting: another player's V1 is fighting " + ids.Count + " of the enemies here" + (ids.Count > 0 ? " (" + string.Join(", ", ids) + ")" : "")
+                    + ": they stay awake however far V1 goes");
+            }
+
+            EnemyKeeper.Watched.Clear();
+            EnemyKeeper.Watched.UnionWith(ids);
+        }
+
+        /// <summary>
+        /// {"t":"release","id":enemy,"to":player} (round 36, the user's report: "if that player dies the enemy will disappear even if the other
+        /// player is fighting the enemy"): this V1 went far from an enemy another player's V1 is fighting (a respawn at the world spawn, a
+        /// long walk), and that player's ULTRAKILL has made it from its look (<see cref="OnAdopt"/>): this one goes, quietly (no death, no
+        /// gore). Before round 36 it went to sleep here and was gone from every game.
+        /// </summary>
+        public void OnRelease(JObject m)
+        {
+            int id = (int?)m["id"] ?? 0;
+            EnemyKeeper.Watched.Remove(id);
+            if (!this.fighters.TryGetValue(id, out Fighter f) || f.Eid == null)
+            {
+                return;
+            }
+
+            EnemyIdentifier eid = f.Eid;
+            if (f.Prey != null)
+            {
+                this.Release(f);
+            }
+
+            this.fighters.Remove(id);
+            var spawned = eid.GetComponentInParent<Sandbox.EnemySpawnableInstance>();
+            GameObject go = spawned != null ? spawned.gameObject : eid.gameObject;
+            // switched off at once (Destroy waits for the frame's end), so nothing lists it meanwhile
+            go.SetActive(false);
+            Object.Destroy(go);
+            Plugin.Log.LogInfo("infighting: " + eid.enemyType + " " + id + " (health " + eid.health.ToString("0.##") + ") goes to " + ((string)m["to"] ?? "another player") + "'s ULTRAKILL: V1 went far from it");
+        }
+
+        /// <summary>
+        /// {"t":"adopt","look":{...},"from":player} (round 36): another player's enemy this V1 is fighting comes here, because its owner's V1
+        /// went far from it or the owner left. It's made from its look as the Sandbox arm makes one (its spawnable, where and how it was
+        /// turned), with the health it had there (set once it has started), and is this ULTRAKILL's own from then on.
+        /// </summary>
+        public void OnAdopt(JObject m)
+        {
+            var look = m["look"] as JObject;
+            string key = look != null ? (string)look["k"] : null;
+            SpawnableObject source = Ghosts.Find(key);
+            if (source == null || source.gameObject == null || !(look["p"] is JArray p) || p.Count != 3 || !Coords.HasOrigin)
+            {
+                Plugin.Log.LogWarning("infighting: another player's " + (key ?? "enemy") + " was to come here, but there's no spawnable of that kind (or no place for it)");
+                return;
+            }
+
+            Vector3 at = Coords.ToUnity((double)p[0], (double)p[1], (double)p[2]);
+            Quaternion rotation = look["r"] is JArray r && r.Count == 3 ? Quaternion.Euler((float)r[0], (float)r[1], (float)r[2]) : source.gameObject.transform.rotation;
+            GameObject go = Object.Instantiate(source.gameObject, at, rotation);
+            (go.GetComponent<Sandbox.EnemySpawnableInstance>() ?? go.AddComponent<Sandbox.EnemySpawnableInstance>()).sourceObject = source;
+            MonoSingleton<SandboxNavmesh>.Instance?.EnsurePositionWithinBounds(at);
+            if (go.TryGetComponent(out Sandbox.SpawnableInstance instance) && source.defaultSettings != null && source.defaultSettings.Length != 0)
+            {
+                instance.ApplyAlterOptions(source.defaultSettings);
+            }
+
+            go.SetActive(true);
+            EnemyIdentifier eid = go.GetComponentInChildren<EnemyIdentifier>(true);
+            float hp = (float?)look["hp"] ?? 0f;
+            if (eid != null && hp > 0f)
+            {
+                this.adopted[eid] = new KeyValuePair<float, int>(hp, Time.frameCount);
+            }
+
+            Coords.ToMinecraft(at, out double x, out double y, out double z);
+            Plugin.Log.LogInfo("infighting: " + ((string)m["from"] ?? "another player") + "'s " + key + " comes here (health there " + hp.ToString("0.##") + ") at " + x.ToString("0.0") + " "
+                + y.ToString("0.0") + " " + z.ToString("0.0") + ": its owner's V1 went far, and this one is fighting it");
+        }
+
+        /// <summary>An adopted enemy's health as it was there, once it has started (its own Start sets it from its kind's).</summary>
+        private void AdoptedHealth()
+        {
+            if (this.adopted.Count == 0)
+            {
+                return;
+            }
+
+            var done = new List<EnemyIdentifier>();
+            foreach (KeyValuePair<EnemyIdentifier, KeyValuePair<float, int>> a in this.adopted)
+            {
+                EnemyIdentifier eid = a.Key;
+                if (eid == null)
+                {
+                    done.Add(eid);
+                    continue;
+                }
+
+                if (Time.frameCount <= a.Value.Value + 1)
+                {
+                    continue;
+                }
+
+                done.Add(eid);
+                float before = eid.health;
+                Enemy enemy = eid.GetComponent<Enemy>();
+                if (enemy != null && a.Value.Key < enemy.health)
+                {
+                    enemy.health = a.Value.Key;
+                }
+
+                eid.ForceGetHealth();
+                Plugin.Log.LogInfo("infighting: the " + eid.enemyType + " that came here has health " + eid.health.ToString("0.##") + " (it started with " + before.ToString("0.##") + ")");
+            }
+
+            foreach (EnemyIdentifier eid in done)
+            {
+                this.adopted.Remove(eid);
+            }
         }
 
         /// <summary>
@@ -523,9 +1129,12 @@ namespace UKPassthrough
             }
 
             this.fighters.Clear();
+            this.dying.Clear();
+            this.adopted.Clear();
+            EnemyKeeper.Watched.Clear();
             if (this.sentAny)
             {
-                this.link.Send(new JObject { ["t"] = "ukenemies", ["e"] = new JArray() });
+                this.link.Send(new JObject { ["t"] = "ukenemies", ["e"] = new JArray(), ["look"] = new JArray() });
                 this.sentAny = false;
             }
         }
@@ -553,7 +1162,34 @@ namespace UKPassthrough
                 StandIn s = t != null && t.isEnemy && t.enemyIdentifier != null ? t.enemyIdentifier.GetComponent<StandIn>() : null;
                 string after = t == null || !t.isValid ? "nothing" : t.isPlayer ? "V1" : s != null ? "mob " + s.Id : "something else";
                 sb.Append(" " + eid.enemyType + " " + pair.Key + " (health " + eid.health.ToString("0.##") + "): after " + after
-                    + (pair.Value.Grudge != null ? ", hurt by mob " + pair.Value.Grudge.Id : "") + (eid.ignorePlayer ? ", ignores V1" : "") + ";");
+                    + (pair.Value.Grudge != null ? ", hurt by mob " + pair.Value.Grudge.Id : "") + (eid.ignorePlayer ? ", ignores V1" : ""));
+                // round 37: whether it can see and reach V1 (standing in for Steve)
+                NewMovement v1 = MonoSingleton<NewMovement>.Instance;
+                UnityEngine.AI.NavMeshAgent agent = eid.GetComponent<UnityEngine.AI.NavMeshAgent>();
+                if (v1 != null)
+                {
+                    sb.Append(", " + (Vector3.Distance(eid.transform.position, v1.transform.position) / Coords.Scale).ToString("0.0") + " blocks from V1");
+                }
+
+                if (agent != null)
+                {
+                    sb.Append(", agent " + (agent.enabled ? "on" : "off") + (agent.enabled && agent.isOnNavMesh ? " on the navmesh, path " + agent.pathStatus + (agent.hasPath ? " " + agent.remainingDistance.ToString("0.0") : " none") : ""));
+                }
+
+                ZombieMelee melee = eid.GetComponent<ZombieMelee>();
+                if (melee != null)
+                {
+                    var tm = HarmonyLib.Traverse.Create(melee);
+                    sb.Append(", melee: vision " + tm.Property("hasVision").GetValue() + ", cooldown " + tm.Field("coolDown").GetValue() + ", in action " + tm.Field("inAction").GetValue());
+                }
+
+                Enemy body = eid.GetComponent<Enemy>();
+                if (body != null)
+                {
+                    sb.Append(", grounded " + HarmonyLib.Traverse.Create(body).Field("grounded").GetValue());
+                }
+
+                sb.Append(";");
             }
 
             Plugin.Log.LogInfo(sb.ToString());

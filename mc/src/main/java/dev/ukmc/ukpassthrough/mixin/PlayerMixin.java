@@ -2,6 +2,10 @@ package dev.ukmc.ukpassthrough.mixin;
 
 import dev.ukmc.ukpassthrough.MobReach;
 import dev.ukmc.ukpassthrough.UKPassthrough;
+import dev.ukmc.ukpassthrough.server.ServerHits;
+import dev.ukmc.ukpassthrough.server.ServerProgression;
+import dev.ukmc.ukpassthrough.server.ServerRespawn;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -25,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * V1 fits where Steve doesn't (it slides under one-block gaps). With no physics a player is also never
  * "in a wall", so that doesn't suffocate Steve either.
  * <p>
- * And the player's damage goes to V1: Steve's health stays full. Damage V1 doesn't take in ULTRAKILL (falling, drowning,
+ * And the player's damage goes to that player's V1 (its own client, round 34): Steve's health stays full. Damage V1 doesn't take in ULTRAKILL (falling, drowning,
  * starving, being squeezed into blocks) is dropped; the void kills V1 outright (round 33). The rest goes through Minecraft's own steps first, as it
  * would for Steve: armor (which wears it), Resistance and protection enchantments, then absorption hearts (golden
  * apples, the totem). Poison's damage is marked as unable to kill.
@@ -35,11 +39,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(Player.class)
 abstract class PlayerMixin {
-	/** An orb's experience in Progression Mode becomes ULTRAKILL's P instead (round 28, {@link UKPassthrough#xpPickup}). */
+	/** An orb's experience in Progression Mode becomes ULTRAKILL's P instead (round 28, {@link ServerProgression#take}). */
 	@Inject(method = "giveExperiencePoints", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$experienceToP(final int points, final CallbackInfo ci) {
-		UKPassthrough.XpPickup pickup = UKPassthrough.xpPickup;
-		if (UKPassthrough.orbTouch && points > 0 && pickup != null && pickup.take(points)) {
+		if (UKPassthrough.orbTouch && points > 0 && (Object) this instanceof ServerPlayer player && ServerProgression.take(player, points)) {
 			ci.cancel();
 		}
 	}
@@ -47,14 +50,14 @@ abstract class PlayerMixin {
 	/** While V1 lies dead, Steve (standing where it fell) touches nothing: the items it dropped aren't picked up again (round 29). */
 	@Inject(method = "touch", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$nothingWhileDead(final Entity entity, final CallbackInfo ci) {
-		if (UKPassthrough.v1Dead && UKPassthrough.v1Driving && (Object) this instanceof ServerPlayer) {
+		if (V1Players.dead((Entity) (Object) this)) {
 			ci.cancel();
 		}
 	}
 
 	@Inject(method = "tick", at = @At(value = "FIELD", target = "Lnet/minecraft/world/entity/player/Player;noPhysics:Z", opcode = Opcodes.PUTFIELD, shift = At.Shift.AFTER))
 	private void ukpassthrough$ghost(final CallbackInfo ci) {
-		if (UKPassthrough.v1Driving) {
+		if (V1Players.driving((Entity) (Object) this)) {
 			((Entity) (Object) this).noPhysics = true;
 			// V1's health is the one that counts; at full health Steve's food doesn't heal him, which would heal V1
 			// (LivingEntityMixin), and the totem's half heart doesn't stay
@@ -71,7 +74,7 @@ abstract class PlayerMixin {
 	 */
 	@Inject(method = "travel", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$stayOnV1(final Vec3 input, final CallbackInfo ci) {
-		if (UKPassthrough.v1Driving && (Object) this instanceof ServerPlayer) {
+		if ((Object) this instanceof ServerPlayer player && V1Players.driving(player)) {
 			ci.cancel();
 		}
 	}
@@ -99,7 +102,7 @@ abstract class PlayerMixin {
 	}
 
 	private void ukpassthrough$strikeStarts() {
-		if (UKPassthrough.v1Driving && (Object) this instanceof ServerPlayer player) {
+		if ((Object) this instanceof ServerPlayer player && V1Players.driving(player)) {
 			UKPassthrough.striking = player;
 		}
 	}
@@ -107,18 +110,14 @@ abstract class PlayerMixin {
 	// after hurtServer's checks (creative, difficulty scaling, shields, the hurt cooldown), before health changes
 	@Inject(method = "actuallyHurt", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$toV1(final ServerLevel level, final DamageSource source, final float amount, final CallbackInfo ci) {
-		if (!UKPassthrough.v1Driving || !((Object) this instanceof ServerPlayer player)) {
+		if (!((Object) this instanceof ServerPlayer player) || !V1Players.driving(player)) {
 			return;
 		}
 
 		ci.cancel();
 		if (source.is(DamageTypes.FELL_OUT_OF_WORLD)) {
 			// the void kills V1 as it kills Steve, creative or not, totem or not (round 33: V1 fell on through it for ever)
-			Runnable fell = UKPassthrough.v1Void;
-			if (fell != null) {
-				fell.run();
-			}
-
+			ServerRespawn.fellOutOfWorld(player, source);
 			return;
 		}
 
@@ -142,14 +141,16 @@ abstract class PlayerMixin {
 			AABB v1 = MobReach.v1Box(player);
 			UKPassthrough.LOG.info("melee hit from {} {}: V1 {} blocks past its box, the player on the server {} (a mob reaches V1 {}, Steve {})", type, mob.getId(),
 				v1 == null ? "?" : String.format(java.util.Locale.ROOT, "%.2f", MobReach.gap(mob, v1)), String.format(java.util.Locale.ROOT, "%.2f", MobReach.gap(mob, player.getBoundingBox())),
-				String.format(java.util.Locale.ROOT, "%.2f", MobReach.REACH * MobReach.v1Share), String.format(java.util.Locale.ROOT, "%.2f", MobReach.REACH));
+				String.format(java.util.Locale.ROOT, "%.2f", MobReach.REACH * dev.ukmc.ukpassthrough.server.ServerLink.reachShare(player)), String.format(java.util.Locale.ROOT, "%.2f", MobReach.REACH));
 		}
 
-		UKPassthrough.LOG.info("player damage {} ({}) goes to V1: {} after armor, effects and absorption{}", amount, type, left, UKPassthrough.poisonTick ? ", can't kill" : "");
-		UKPassthrough.V1Hurt hurt = UKPassthrough.v1Hurt;
-		if (hurt != null && left > 0.0F) {
+		UKPassthrough.LOG.info("player damage {} ({}) goes to {}'s V1: {} after armor, effects and absorption{}", amount, type, player.getPlainTextName(), left,
+			UKPassthrough.poisonTick ? ", can't kill" : "");
+		if (left > 0.0F) {
+			// for the death message, should this kill V1 (round 34: others see who killed whom)
+			player.getCombatTracker().recordDamage(source, left);
 			// the projectile itself, so ULTRAKILL can tell a hit from one V1 parries in time or a moment late
-			hurt.hurt(left, type, source.is(DamageTypeTags.IS_EXPLOSION), source.getDirectEntity(), UKPassthrough.poisonTick);
+			ServerHits.hurtV1(player, left, type, source.is(DamageTypeTags.IS_EXPLOSION), source.getDirectEntity(), UKPassthrough.poisonTick);
 		}
 	}
 }

@@ -220,13 +220,65 @@ namespace UKPassthrough
             Object.Destroy(marker.GetComponent<Collider>());
             float size = (float?)m["size"] ?? 1f;
             marker.transform.position = Coords.ToUnity((double)p[0], (double)p[1], (double)p[2]);
-            marker.transform.localScale = Vector3.one * size * Coords.Scale;
+            // "flat": a square lying on the floor (round 35's test of where the picture's things are shown)
+            marker.transform.localScale = ((bool?)m["flat"] ?? false) ? new Vector3(size, 0.02f, size) * Coords.Scale : Vector3.one * size * Coords.Scale;
             if (arena.Blocks.Grey != null)
             {
                 marker.GetComponent<Renderer>().sharedMaterial = arena.Blocks.Grey;
             }
 
             Plugin.Log.LogInfo("render probe: marker at " + p.ToString(Newtonsoft.Json.Formatting.None) + ", " + size + " blocks");
+        }
+
+        /// <summary>
+        /// {"t":"debug","what":"magnets"} (round 35c, the user's report: a nailgun magnet sometimes jumped to V1): each magnet in the scene,
+        /// where it is (Minecraft's blocks), what it hangs from, what its harpoon is joined to, and how far it is from V1.
+        /// </summary>
+        public static void Magnets()
+        {
+            NewMovement player = MonoSingleton<NewMovement>.Instance;
+            var sb = new StringBuilder("magnets probe:");
+            foreach (Magnet magnet in Object.FindObjectsOfType<Magnet>())
+            {
+                Transform t = magnet.transform;
+                Coords.ToMinecraft(t.position, out double x, out double y, out double z);
+                var path = new System.Collections.Generic.List<string>();
+                for (Transform p = t.parent; p != null; p = p.parent)
+                {
+                    path.Add(p.name);
+                }
+
+                Harpoon harpoon = magnet.GetComponentInParent<Harpoon>();
+                FixedJoint joint = harpoon != null ? harpoon.GetComponent<FixedJoint>() : null;
+                sb.Append(" [" + x.ToString("0.0") + " " + y.ToString("0.0") + " " + z.ToString("0.0")
+                    + (player != null ? ", " + (Vector3.Distance(t.position, player.transform.position) / Coords.Scale).ToString("0.0") + " blocks from V1" : "")
+                    + ", under " + string.Join(" < ", path)
+                    + (joint != null ? ", joined to " + (joint.connectedBody != null ? joint.connectedBody.name : "nothing (the world)") : "")
+                    + (magnet.onEnemy != null ? ", on " + magnet.onEnemy.name + (magnet.onEnemy.dead ? " (dead)" : "") : "") + "]");
+            }
+
+            // the gore zones a magnet stuck in a wall may hang from (Harpoon: the nearest active one)
+            sb.Append("; gore zones:");
+            foreach (GoreZone gz in Object.FindObjectsOfType<GoreZone>())
+            {
+                var path = new System.Collections.Generic.List<string> { gz.name };
+                for (Transform p = gz.transform.parent; p != null; p = p.parent)
+                {
+                    path.Add(p.name);
+                }
+
+                Coords.ToMinecraft(gz.transform.position, out double gx, out double gy, out double gz2);
+                sb.Append(" [" + string.Join(" < ", path) + " at " + gx.ToString("0.0") + " " + gy.ToString("0.0") + " " + gz2.ToString("0.0")
+                    + (player != null ? ", " + (Vector3.Distance(gz.transform.position, player.transform.position) / Coords.Scale).ToString("0.0") + " blocks from V1" : "") + "]");
+            }
+
+            DefaultSandboxCheckpoint dsc = MonoSingleton<DefaultSandboxCheckpoint>.Instance;
+            if (dsc != null && dsc.checkpoint != null)
+            {
+                sb.Append("; the checkpoint " + dsc.checkpoint.name + " has " + dsc.checkpoint.transform.childCount + " children" + (dsc.checkpoint.GetComponentInChildren<GoreZone>(true) != null ? ", a gore zone among them" : ""));
+            }
+
+            Plugin.Log.LogInfo(sb.ToString());
         }
 
         /// <summary>

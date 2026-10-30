@@ -185,7 +185,197 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
   V1Light: Minecraft's light at V1 --- light ---->      SceneLight: the Sandbox's lights and ambient follow it
   V1Light.onLightAt: light there <---- lightat ----     EnemyLight: enemies, props, gore ask where they are
   Teleports: the server moved Steve --- moved --->     Arena.OnMoved: V1 goes there
+  Others: other players' V1s  <--- mypose / others --->  Puppets: this V1's pose out, the others' bodies drawn
 ```
+
+### Online multiplayer (round 34)
+
+Since round 34 the Minecraft half is split along Minecraft's own line between client and server, so any number of players can share a
+world: the host's own world opened with Open to LAN (which Essential's invites and e4mc build on) or a Fabric server with the mod.
+
+```
+player A: ULTRAKILL <-127.0.0.1-> Minecraft client --+                     +-- Minecraft client <-127.0.0.1-> ULTRAKILL: player B
+                                     client.ServerLink  ukpassthrough:to_server / to_client (JSON)  client.ServerLink
+                                                     +--> server (the host's integrated server, or a dedicated one) <--+
+                                                            server.ServerLink, V1Players, ServerHits, ServerPunches, ...
+```
+
+- **Each player's client** still runs its own link to its own ULTRAKILL on 127.0.0.1 (nothing of ULTRAKILL goes over the network), and
+  everything that's only about what that player sees (blocks, mobs, projectiles, light, the picture, input, the camera) stays on the
+  client as before.
+- **What V1 does to the world** (hits, launches, pulls, parries, punches, the Jackhammer, slams, shattering, explosions, burning
+  gasoline, the Sandbox arm's Destroy and Move, ULTRAKILL's own enemies, a totem, death and respawn, impact frames, game speed,
+  Progression Mode's sales) goes from that client to the server as one custom payload, `ukpassthrough:to_server`, carrying a JSON
+  message (`net.ModNet`). The client folds its own settings in first (damage and knockback scaled, each explosion's power and rule on
+  blocks, a slam's size, how much a punch digs, the Jackhammer's pickaxe), so the server needs none of them. The server's half of each
+  is in `server/` (`ServerHits`, `ServerParries`, `ServerPunches`, `ServerBlockBreaks`, `ServerExplosions`, `ServerFires`,
+  `ServerArmTools`, `ServerUkEnemies`, `ServerRespawn`, `ServerTime`, `ServerProgression`, `Puppets`), and acts as the player who sent
+  it. Until round 34 the client reached into the integrated server in its own JVM and acted as its only player (`getFirst()`).
+- **What Minecraft does to a V1** (damage, healing, knockback, a mob's windup, a strike of the player's own weapon, a boosted
+  projectile's hit, a splatter, the void, a hit's result, a hurt on that player's ULTRAKILL enemy, respawn, Progression Mode's P, the
+  mobs in the air near it, the other V1s) goes from the server to that player's client only, as `ukpassthrough:to_client`, and the
+  client passes it on to its ULTRAKILL (scaled by its own settings where it's damage). The mixins in `main` find that player from the
+  event itself (the player hurt, the projectile's owner, the mob's target, the knocked mob's knocker, the enemy's owner).
+- **Each player's V1 on the server** (`V1Players`): the client says whether V1 drives (`state`, on a change and every 2 s: also V1's
+  death, the player's windup and reach balance settings, Progression Mode on or off and its P per point) and where V1's feet are
+  (`feet`, every tick while it drives). Everything that asked `UKPassthrough.v1Driving` (the movement checks, no physics, damage to V1,
+  mobs' reach and windups, shulker bullets, healing, knockback) asks `V1Players.driving(player)`, which on a client answers for its own
+  player only.
+- **The host's own client goes through the same messages** over its local connection, so single-player and shared worlds behave the
+  same. A server without the mod answers nothing: V1 still moves for that player, but nothing reaches the world, and the status line
+  says so; the server's `server` message carries its protocol (`ModNet.PROTOCOL`), whether players can hurt each other (the `pvp` game
+  rule) and how many are on.
+- **Other players' V1s** (`Others.java`, `server.Puppets`, `uk/src/Puppets.cs`): each client sends its V1's pose 20 times a second
+  (from ULTRAKILL's `mypose`: feet, body place and rotation, camera, the Animator's state, the weapon, counts of jumps, shots, punches,
+  coin tosses and weapon changes from patches on `PlayerAnimations`); the server hands each player the poses of the others within 128
+  blocks (`others`), the client passes them to ULTRAKILL, which draws each as a copy of V1's own animated body (PlayerAnimations'
+  object without its scripts, its Animator set as PlayerAnimations sets V1's, its chest, head and gun arm turned to the pose's camera,
+  Minecraft's light on it), and Minecraft stops drawing those players (`EntityRenderDispatcherMixin`) while this player is V1.
+- **Players as targets:** where the server says players can hurt each other, `mobs` lists other players too (flag 8), at their V1's
+  feet from the newest pose; ULTRAKILL's weapons hit their stand-ins (no depth box: the V1 drawn there would be cut by it; the Whiplash
+  pulls V1 to them, as to a heavy mob), and the server hurts them as the player's attack (Minecraft refuses it where the pvp rule or
+  teams say no) at a fifth of a mob's damage, without Minecraft's melee knockback (the weapon's own force goes to that V1 instead).
+- **Only while alone:** an impact frame freezes the server's world, and the game speed assist slows it, only while that player is the
+  only one on (`ServerTime`); with others on, only that player's own picture stops.
+- **Progression Mode** is kept by the world on the server, per player: the host's in `ukpassthrough_progression.json` as before, the
+  others' in `ukpassthrough_progression/<their id>.json`.
+- **Death messages:** a V1's death goes to everyone's chat as Minecraft's own (its combat tracker gets V1's damage) when more than one
+  player is on.
+- **Steve or V1 (round 35):** another player is drawn as V1 while it has V1 in control and as Steve while it has Steve. ULTRAKILL now
+  says which other players it really draws (`{"t":"drawing","ids":[...]}` from `Puppets.SendDrawing`, on a change and once a second),
+  and Minecraft leaves out only those (`Others.hidden`: on the server's list, confirmed by ULTRAKILL, this player is V1, and the
+  picture is on the screen), so a V1 that couldn't be drawn here is seen as Steve instead of not at all.
+- **Shared ULTRAKILL enemies (round 35):** every player's Sandbox enemies are entities on the server whatever the "fight Minecraft's
+  mobs" setting (`ukenemies` now carries `fight`; with it off `UkEnemy.canBeSeenAsEnemy` is false and nothing of the mobs' hurts
+  it). While another V1 is near (`Puppets.Count`), ULTRAKILL also sends how each enemy looks (`Ghosts.Look`: its spawnable's
+  identifier, its root's and its EnemyIdentifier's places, rotations and scale, and each Animator's layers and parameters), which
+  the client sends ahead of the list in messages of its own (`uklooks`, at most 25,000 characters each: the server takes 30,000).
+  The server hands each player the other players' enemies within 128 blocks (`ServerUkEnemies.tickGhosts`: `{"t":"ghosts","g":[{"id":
+  entity,"o":owner,...look}]}`), and their ULTRAKILL draws each as a copy of the same spawnable without scripts (`Ghosts.cs`, made as
+  `Puppets` makes V1's; colliders, bodies, agents and sounds taken off, animation events off, lit by `EnemyLight`). The client puts
+  those entities in its mob list (flag 16), so V1's weapons hit an invisible box there (no depth box: the copy is drawn); the server
+  sends the hit on to the owner (`ServerUkEnemies.playerHit`: `ukhurt` with `"player":true`), whose ULTRAKILL takes it as damage
+  from "enemy" (no style for the owner) and has the enemy go for that player; a kill comes back to the shooter (`ukkilled`,
+  then `ghostkill`: the kill's style there). An enemy that dies sends its look once more with `dead` for half a second: the
+  copies burst into gore. Launches and pulls on another player's enemy do nothing (its owner's ULTRAKILL moves it; the
+  Whiplash pulls V1 to it as to a heavy mob), and ULTRAKILL's enemies don't attack each other's copies.
+- **Whom ULTRAKILL's enemies go for (round 35, the user's rule: "the nearest player, or the last person who shot them provided
+  they aren't actively attacking the other player"):** `Infighting.Decide` every frame: whoever hurt it last (a player: this V1
+  or another's, or with fights on a Minecraft mob), else the nearest player with V1 in control (this V1 unless in creative; other
+  players' stand-ins, flag 32, listed whatever the pvp rule; with pvp off, flag 64, V1's own hits on them stop there and do
+  nothing), else with fights on the nearest mob, else nothing. A change waits while the enemy plays an Animator state that
+  doesn't loop (an attack) and a target is kept at least 1 s, never more than 3 s. Its attacks on another player's stand-in
+  carry what they'd do to V1 here (`v1`: SwingCheck2's and Projectile's own player damage, from the patches, else ten times
+  the enemy damage), and that player's V1 takes that much as the enemy entity's mob attack (`ServerHits.hitPlayer`: v1 / 5 of a
+  player's health, which its client turns back into V1's).
+- **Shared shots and explosions (round 35c, the user: "make it so the other players gun shots and explosions are visible to both
+  players"):** while others are on the world (the client's `ServerLink.tick` tells ULTRAKILL `{"t":"fxshare","on":...}` on a change
+  and every 2 s: a server with the mod and more than one player), ULTRAKILL reports what flies and goes off in it, V1's and its
+  enemies' alike (`SharedShots.cs`, from patches on the `Start` of `Projectile`, `Nail`, `Grenade`, `Cannonball`, `Coin`, `Harpoon`,
+  `Chainsaw`, `RevolverBeam` and `Explosion`), at most 20 times a second as `{"t":"fx","n":[projectiles],"x":[ids gone],"b":[beams],
+  "e":[explosions]}`. Each names the prefab it was made from (the "(Clone)" object's name, with child indices `e` when the script is
+  on a part of it, and its object count `h` to tell same-named prefabs apart). A projectile goes in full when new and every second,
+  and between those only when it's more than 0.4 units (plus 0.005 per unit a second of speed) off where its last record puts it:
+  along its velocity, round the circle its velocity turns on (`t`, measured each physics step: sawblades round a magnet), falling if
+  its body falls (`g`), from its body's position at the last physics step (between steps its object stands still or trails). One
+  that came and went between two messages (a shotgun pellet) goes once afterwards with its life `l`. A beam goes with its line's two
+  ends, an explosion with its place, scale and each Explosion's size and speed. The client sends them to the server (split under
+  25,000 characters, nothing while alone), and the server straight on to every other player with the mod within 128 blocks with
+  `o` (the name) and `f` (the entity) (`ServerShots`). Their ULTRAKILL finds the prefab among its loaded ones
+  (`Resources.FindObjectsOfTypeAll` of that kind's script; prefabs only, never a live object) and makes a copy under a switched-off
+  object with every script taken off but a few that only change its look (`Spin`, `RemoveOnTime`, `ScaleNFade` and so on), and its
+  colliders and bodies: a projectile glides along its record and eases into each new one (8 units off or more: it jumps); a beam's
+  line is set from its two ends with its muzzle flash, then thinned and dimmed as `RevolverBeam`'s own fade; an explosion keeps its
+  `Explosion`, set `harmless` before it starts and its sphere switched off right after (`SharedShots.Exploded`, from the patch on
+  `Explosion.Start`), so it grows, flashes, sounds and shakes the camera but hurts, pushes and breaks nothing (`Explosions` leaves
+  harmless ones out), and its fancier parts are switched on as `ExplosionController` would, without lighting gasoline. Copies sit
+  under "UKPassthrough Shared Shots", which the patches skip, so nothing is sent back. Measured (demo 51): every kind reached the
+  guest and came back drawn; 258 records for 17 projectiles (5 sawblades bouncing and circling a magnet for several seconds made
+  211 of them; before the turn and the physics steps were used, 1,055).
+
+- **PvP as a setting (round 36, the user: "the pvp should be a toggle in the minecraft x ultrakill settings, if both players have it on
+  they can hurt each other"):** ULTRAKILL x Minecraft Settings, Multiplayer, **PvP** (off by default). Each client sends it in `state`
+  (`pvp`); the server keeps it per player (`V1Players.pvpOn`, off until the client has said; a player without the mod counts as on) and
+  refuses any player's damage on another unless both have it on (`ServerPlayerMixin` on `ServerPlayer.canHarmPlayer`: V1's weapons,
+  swords, arrows alike; the pvp game rule and teams still apply after it). The server's `server` message lists the players with it on
+  (`pvpon`, entity ids), so each client lists another player for its V1's weapons only where both have it on (`ServerLink.pvpWith`;
+  otherwise, while that player's V1 drives, with flag 64: its hits stop there). ULTRAKILL's enemies and Minecraft's mobs hurt everyone
+  either way.
+- **Coins and players (round 36):** Multiplayer, **Coins Hit Players** (on by default; `settings` → `coinplayers`). A coin's ricochet
+  (and a punched coin) looks for enemies through its own `VisionQuery` predicates (`Coin.enemyQuery`, `punchEnemyQuery`, made in
+  `Coin.Start`); a postfix on `Coin.Start` (`Patches.CoinsAndPlayers`) wraps them so another player's stand-in is left out when the
+  setting is off, and always where there's no PvP between the two (flag 64), so a coin isn't spent on someone it can't hurt.
+- **Steve's view (round 36, the user: "if one player switches to steve, the player who is steve should still be able to see all the
+  ultrakill stuff and see the other player as v1"):** with V1 mode off (`Control.watching`), Minecraft sends its own camera each frame
+  (`{"t":"eye","n":number,"p":[x,y,z],"r":[yaw,pitch,roll],"fov":deg,"pl":[feet],"look":[yaw,pitch]}` from `CameraMixin` at
+  `calculateFov`'s return, at most 250 a second; since round 37 `p` and `r` carry Minecraft's hurt tilt and walking bob
+  (`SteveCamera.withShake`, as `GameRenderer.bobHurt`/`bobView` would turn the view), `pl` is where Minecraft draws Steve's feet that
+  frame and `look` where he looks, without the bob).
+  ULTRAKILL (`SteveView.cs`) moves its main camera there while it draws, as `ThirdPerson` does, with Minecraft's field of view, the
+  first-person arms and guns left out and the HUD camera drawing nothing; `Layering` leaves the HUD canvas out (`Hud`), and the picture
+  goes to Minecraft as while V1 drives, its slot carrying the camera and its number (flag 8). Minecraft shows it over the world
+  (`Control.picture`), draws the world from the camera the shown picture was drawn from (Picture Sync, as for V1), leaves out the other
+  players ULTRAKILL draws as V1 (`Others.hidden`), and keeps the blood off Steve's hand. The world's bob stays cancelled, as for V1
+  (the bob is in the picture's camera, and the world is drawn from that); the held item's own bob is kept (`GameRendererMixin`, only
+  outside `renderItemInHand`), and the nausea wobble is left alone. The picture isn't drawn over the held item: `StainMask` copies the
+  hand's depth each frame the picture shows and `FrameOverlay` draws the picture with `PIPELINE_HAND` (`HAND_MASK` in
+  `ultrakill_picture.fsh` discards where the hand is) while Steve watches (round 37; before it, enemies showed through the hand).
+  Players Minecraft draws itself are their own model's cubes in ULTRAKILL's depth, as posed that frame, so ULTRAKILL's things behind
+  them stay behind them (round 37; round 36 had two boxes per player, a little too big). `LivingEntityRendererMixin` hooks the
+  `submitModel` call in `LivingEntityRenderer.submit`: for an `AvatarRenderState` (any player, this one in third person too) it runs
+  the model's `setupAnim` and `PlayerShapes.capture` walks the posed `ModelPart`s (`ModelPart.visit`; the hat, jacket, sleeve and
+  trouser layers left out). `PlayerShapes.flush` sends them once a frame from `GameRendererMixin` (`{"t":"shapes","b":[id, n, then
+  10 numbers per cube: centre, turn as a quaternion, size, in blocks]}`), and `Mobs.OnShapes` makes depth-only cubes (the rotation
+  mirrored for the x flip as (x, -y, -z, w)); they go 0.3 s after the last `shapes`.
+  Meanwhile V1 waits frozen at Steve's feet (`Arena.UpdateHolding`, at `pl` each frame since round 37; before round 36 it waited where
+  V1 mode went off) and looks where he looks: what ULTRAKILL plays is heard from there, its blocks are around him, its enemies sleep by
+  his distance, and since round 37 it stands in for him in fights (below). V1's footsteps and landing checks are skipped
+  (`NoV1FootstepsForSteve`, `NoV1LandingForSteve`): put there every frame, it "landed" every frame, and Steve heard V1's landing sound.
+- **Steve fights ULTRAKILL's enemies (round 37, the user: "enemies should be able to attack steve, and steve should be able to attack
+  them", "steve should be able to parry ultrakill enemy attacks and projectiles just with a left click punch with any item"):**
+  - *They hurt him:* the frozen V1 is their target as V1 always is (`Infighting` treats it as V1; the navmesh is kept up while Steve
+    plays, `SandboxTools.KeepNavmesh`). A hit on it doesn't hurt V1: the `GetHurt` prefix in `Patches` hands it to
+    `Arena.SteveHurt`, which sums them and sends `{"t":"stevehurt","amt":V1's damage,"by":enemy,"explosion":bool}` at most 10 a second
+    (`FlushSteveHurt`, the attacker from `Infighting.AttackerOfV1`). The client passes it to the server (`ServerLink`), and
+    `ServerHits.onSteveHurt` hurts the player by V1's damage / 5 (`V1_PER_HEALTH`, V1 has 100, Steve 20) as a mob attack (or an
+    explosion) from the enemy's `UkEnemy`: armour, shields, the hurt cooldown and totems work as for any mob.
+    Another player's ULTRAKILL enemies hit him as they hit another V1 (`hit` on his stand-in; `MobStream` flag 32 is on every other
+    player now, V1 or Steve).
+  - *He hurts them:* `UkEnemy.isPickable()` is true on the client while V1 isn't driving, so Minecraft's crosshair and attack find it,
+    and `canBeHitByProjectile()` lets arrows and tridents hit it. `UkEnemy.hurtServer` takes a player who isn't driving (whatever the
+    owner's fights setting), and `ServerUkEnemies.hurt` sends the owner `ukhurt` with `player:true` and `by`; the owner's client adds
+    `self` when it's its own player, and `Infighting.OnHurt` then makes V1 (-1) the one who hit it.
+  - *He parries:* a left click (`MinecraftMixin` at `startAttack`, any item) sends `{"t":"steveparry"}`; `SteveParry.OnClick` switches
+    the standing-in V1 to the Feedbacker if needed and starts its punch with damage 0 and no whoosh, from his eyes along his look.
+    For `Window` (0.3 s) the punch is Steve's: it digs no block (`PunchMinecraftBlocks`), uses or hits no Minecraft mob
+    (`FeedbackerUsesMobs` → `MayLand`: only ULTRAKILL's own enemies), and a held item doesn't stop it. So it parries what ULTRAKILL's
+    punch would: a projectile in reach (ULTRAKILL's and Minecraft's, `Shots`), a melee attack while the enemy can be parried, or a
+    punch that landed just before (ULTRAKILL's `parryFramesLeft`). `NewMovement.Parry` is patched: while Steve, it sends
+    `{"t":"steveparried"}` and the server heals him 4 (`STEVE_PARRY_HEAL`), and only a parry's impact frame reaches Minecraft
+    (`HitStops`, `SteveParry.Parrying`). V1's own arm comes back when V1 mode is on again (`SteveParry.Update`).
+    Since round 38 the punch is quiet: its environment mask is empty while it's Steve's, so it never meets a floor or wall (no thud,
+    dust or shake on the ground), and `SteveParry.Land` takes `PunchSuccess`'s place: on an enemy's tagged part (or an Idol or
+    Deathcatcher), not through a wall, `DeliverDamage` with the punch's hitter, no damage and no push, and none of the punch's heavy
+    hit, hitstop (it held ULTRAKILL still for 0.1 s at each click, an enemy knocked up with it), shake or jab.
+  - *His kills (round 38):* the server marks his hits (`ukhurt` with `steve`). Minecraft's knockback is about a Feedbacker punch's force
+    there, and ULTRAKILL throws a dying Filth-type body with ten times a hit's force, so a Stray's body flew 53 blocks; a killing blow of
+    his (`Infighting.Lethal`) on a Filth-type gives a tenth of the push (`SteveKillPush`), what a living one gets. A body that goes limp
+    while V1 mode is off stops meeting the standing-in V1's colliders (`Patches.BodiesPassSteve`, `Infighting.PassV1`): frozen and put
+    at his feet each frame, it shoved a body hard when walked into. "steve's kill: of its … parts …" says how far each body went.
+- **Enemies handed over (round 36, the user: "when one player spawns an ultrakill enemy, if that player dies the enemy will disappear
+  even if the other player is fighting the enemy"):** first, V1's restart (R) reloaded the whole Sandbox, every enemy with it:
+  `StatsManager.Restart` reloads the scene when there's no current checkpoint, and the mod never touches the Sandbox's. The restart patch
+  (`Patches.RespawnAtMinecraftsSpawn`) now makes `DefaultSandboxCheckpoint.checkpoint` current, as ULTRAKILL's `SandboxSaver.Clear`
+  does, and saves the blood stains just before (the checkpoint's `OnRespawn` loads the ones saved at its activation, which never
+  happened; without it every later stain threw in `BloodstainParent.RemoveStain`), so enemies and blood stay through a death. Second,
+  each player's ULTRAKILL has Minecraft's blocks only around its own V1 and puts its enemies to sleep 72 blocks from it (round 33,
+  `EnemyKeeper`): a respawn at a far world spawn left them asleep there, gone for everyone. Now the server (`ServerUkEnemies.tickHandovers`, every half second) tells each owner which of
+  its enemies another player's living V1 is within 48 blocks of (`{"t":"watched","ids":[...]}`): those don't sleep and their looks go out
+  (`EnemyKeeper.Watched`, `Infighting.Send`). If the owner's V1 is then more than 64 blocks across or 36 up or down from one, or the owner
+  leaves, the server hands it to the nearest V1 watching it: that player's ULTRAKILL makes it from its look as the Sandbox arm would, with
+  the health it had there (`{"t":"adopt","look":{...,"hp"}}`, `Infighting.OnAdopt`; the health set a frame after it starts), and the
+  owner's lets its own go quietly (`{"t":"release","id"}`, `Infighting.OnRelease`); the server doesn't make an entity from the owner's
+  lists for that id for 2 s. From then on it's the new owner's enemy.
 
 - **Messages** are JSON with a type field `t`, plus binary messages for blocks:
   - `hello`: each side, once per connection; carries the protocol version.
@@ -280,7 +470,10 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
     `Player.giveExperiencePoints`) and sends them; ULTRAKILL's gear checks, money and terminal follow them (`Progression.cs`: patches
     on `GameProgressSaver.CheckGear`/`GetMoney`/`AddMoney`/`AddGear`, `ShopCategory.CheckGear`, `VariationInfo`), and each sale comes
     back as `spend`.
-    ULTRAKILL's enemies' ground checks are kept honest on the blocks (`EnemyGround.cs`, after `GroundCheckEnemy.Start`), and the
+    ULTRAKILL's enemies' ground checks are kept honest on the blocks (`EnemyGround.cs`, after `GroundCheckEnemy.Start`; since round
+    38 a check whose bottom is inside a solid block holds that block's section, `EnemyGround.Buried` with `BlockWorld.SolidColliderAt`:
+    the blocks are only their faces, so an enemy standing with its feet exactly on a top face touched nothing, "fell" and stood in its
+    falling pose for good), and the
     Sandbox's navmesh is built for steps of a block (a patch after `NavMeshSurface.GetBuildSettings`) and, while enemies that walk
     on it (those with a `NavMeshAgent`) are about, built again at most every 2 s when blocks near one of them change or one of them
     (or V1) nears its edge (`SandboxTools.KeepNavmesh`; round 28b: rebuilding for every change hitched ULTRAKILL 60 to 100 ms every
@@ -334,6 +527,26 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
     `ShulkerBulletMixin`); V1's body in third person keeps its gun's custom colours under Minecraft's light (`ThirdPerson.Tint`); and
     ULTRAKILL's own enemies more than 72 blocks across or 40 up or down from V1 go to sleep (switched off where they are) until V1
     comes within 60 and 28 again (`EnemyKeeper.SleepAndWake`), as past that ULTRAKILL has no blocks between them and V1.
+  - Protocol 31 (round 34, online multiplayer): `mypose` (ULTRAKILL to Minecraft, 20 times a second while V1 plays) and `others`
+    (Minecraft to ULTRAKILL, the other V1s near this player); `mobs` flag 8 (another player, only where players can hurt each other).
+    Everything else between the two games is as it was: the change is between Minecraft's client and its server (above). The shared
+    memory's name takes the link's port when it isn't 25600 (`Local\UKPassthroughFrame-25601`), so two games on one PC (the test) don't
+    read each other's picture.
+  - Protocol 32 (round 35; the client-server `ModNet.PROTOCOL` 2): `cam` carries `f` (ULTRAKILL's frame, for the camera of the shown
+    picture); `drawing` (ULTRAKILL to Minecraft: the other players' V1s it draws); `ukenemies` always (not only with fights on) with
+    `fight` and, while other V1s are near, `look`; `ghosts` (Minecraft to ULTRAKILL: the other players' enemies to draw) and
+    `ghostkill`; `ukkilled` (ULTRAKILL to Minecraft); `ukhurt` with `player`; `hit` with `v1` (an enemy's attack on another player's
+    V1); `mobs` flags 16 (another player's ULTRAKILL enemy), 32 (another player with V1 in control) and 64 (players can't hurt each
+    other here). Between client and server: `uklooks`, `ukkilled`, `ghosts`, `ghostkill`.
+  - Protocol 33 (round 35c; `ModNet.PROTOCOL` 3): `fx` both ways (ULTRAKILL's shots and explosions, and other players' with `o` and
+    `f`) and `fxshare` (Minecraft to ULTRAKILL: others are on); between client and server `fx` both ways.
+  - Protocol 34 (round 36; `ModNet.PROTOCOL` 4): `eye` (Minecraft to ULTRAKILL: Steve's camera), picture slots with flag 8 and the
+    eye's number, `settings` with `coinplayers`, `watched`, `adopt` and `release` (enemies handed over); between client and server the
+    `server` message's `pvpon`.
+  - Protocol 35 (round 37; `ModNet.PROTOCOL` 5): `eye` with `r` of three angles, `pl` and `look`; `shapes` (replacing round 36's
+    `bodies` and the eye's `body`); `steveparry` (Minecraft to ULTRAKILL), `stevehurt` and `steveparried` (ULTRAKILL to Minecraft, and on
+    from client to server); `mobs` flag 32 on every other player; `ukhurt` with `self`. Round 38 added `steve` to `ukhurt` (both
+    ways, without a new number: an older side leaves it out).
   - Slow frames: both sides log frames over 50 ms with the mod's own parts of them, and a line every 10 s (`Lag.cs`, `Lag.java`;
     "lag:" in ULTRAKILL's `LogOutput.log` and Minecraft's `latest.log`). Since round 32 the summary lines also say how many
     sections were sent (Minecraft) and how many arrived and were built, and what that cost (ULTRAKILL).
@@ -395,7 +608,8 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
     flipped, which turned Minecraft's world under the picture when the over-the-shoulder camera tilted, looking down).
     `{"t":"debug","what":"camera","check":1}` adds ULTRAKILL's own camera directions, and Minecraft logs how far its
     camera is off them.
-  - Minecraft renders from that camera (`CameraMixin`) and hides Steve's hand.
+  - Minecraft renders from that camera (`CameraMixin`) and hides Steve's hand. Since round 35 it's the camera of the picture
+    it shows that frame, not the newest (see "Picture" below).
   - It also keeps Steve's body on V1's feet with physics off (`PlayerFollow`, `PlayerMixin`). His body
     always reports standing on the ground, so V1's jumps add no fall damage.
   - The server's movement checks are skipped only while V1 drives (`ServerGamePacketListenerImplMixin`); the
@@ -414,6 +628,31 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
     (`SharedFrame.cs` documents the layout, version 4). Each slot holds the picture and, apart from it, the
     blood stain plane (one byte a pixel) and, while there is any, the gasoline plane (RGBA, half size). After the
     slots, three small slots of their own hold V1's picture for the inventory (`Portrait`, at most 512 pixels square).
+  - **The world and the picture from one camera (round 35, the user's report: blood stains and ULTRAKILL's enemies slid
+    over Minecraft's world when ULTRAKILL ran slowly).** A picture reaches Minecraft a few of ULTRAKILL's frames after the
+    camera message for the same frame (the readback), and Minecraft drew its world from the newest camera: at 30 fps the
+    picture sat 5.5 degrees off the world while turning (up to 9) and half a block while strafing. Now `FrameOverlay.beforeWorld`
+    (from `CameraMixin`, as Minecraft sets its camera, before it draws the world) takes the newest picture first and the camera
+    is the one its frame was drawn from: the camera message carries ULTRAKILL's frame number (`f`), `V1State` keeps the last
+    32 poses, and `V1State.forFrame` finds the slot's frame among them (its newest pose at or up to 4 frames before it, none
+    from before a teleport or world change, none if the picture is more than 20 frames behind the newest). The GUI pass then
+    uses the same picture. Measured (demo 48): 0.00 degrees and blocks off in every case; the cost is that the world moves
+    when the picture does, 63 ms after ULTRAKILL's newest camera at 30 fps and 7 ms at about 240 fps (the arms, HUD and
+    effects were always that late). The "Picture Sync" setting (on by default) switches back to the old way.
+  - **Each picture is the frame its camera says (round 35b, the user: the blood still shifted with Picture Sync on, at 30 and
+    60 fps).** The overlay camera that copies ULTRAKILL's frame and draws the HUD over it has a texture of its own, and Unity
+    draws such cameras before the ones that draw to the screen, whatever their depth: so it copied `mainTex` and the stain
+    plane before ULTRAKILL's main camera had drawn this frame, and each picture was the frame before's, sent with this frame's
+    camera. Since round 35b the overlay is switched off and drawn by hand once the frame is done (`Layering.EndOfFrame`, from
+    Arena's `WaitForEndOfFrame` coroutine). Found with demo 49 (`StainProbe`, below): the blood, and a flat grey square
+    ULTRAKILL drew on the floor, lay exactly where the camera of the frame before put them (0.000 blocks off through it, 0.06
+    to 0.2 through the picture's own); since, 0.000 through the picture's own. Pictures are also one ULTRAKILL frame fresher
+    than before. (A camera probe, `{"t":"debug","what":"probecamera"}`, had shown the main camera drawing exactly from the
+    reported camera; setting the stain decals' shader globals ourselves changed nothing.)
+  - **The stain mask from this frame's depth (round 35b).** In 26.3 the GUI is gathered (`GameRenderer.extract`) before the
+    world is drawn (`render`), so `StainMask.compose`, run as the picture's HUD element was gathered, used the frame before's
+    depth copies: on a frame where the camera moved, the blood went by where mobs and plants had been. It now runs just before
+    the GUI is drawn (`GameRendererMixin`, before `GuiRenderer.render`; `FrameOverlay.beforeGui`).
   - Minecraft copies the newest frame into a texture and draws it over the world, just above its own screen
     overlays (`FrameOverlay.java`). It uses its own pipeline: Minecraft's premultiplied GUI pipeline with the
     fragment shader `assets/ukpassthrough/shaders/core/ultrakill_picture.fsh`, because Minecraft's own
@@ -431,8 +670,9 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
     a stand-in's hits to Minecraft instead (`Patches.cs`), using ULTRAKILL's damage formula (headshots
     add the crit multiplier) and its blood, which heals V1.
   - Minecraft hurts the real mob as the player's attack, ×10 (`MobHits`; a revolver headshot kills a
-    zombie). Every hit lands (the hurt cooldown is reset), and drops, experience and advancements work as
-    usual.
+    zombie). Every hit lands (the hurt cooldown is reset: in 26.3 that's `LivingEntity.damageCooldownTime`; until round 34 the mod
+    reset `Entity.invulnerableTime`, which 26.3 no longer uses for it, so a burst of equal hits such as shotgun pellets or nails only
+    counted its first), and drops, experience and advancements work as usual. The server's half is `server.ServerHits` (round 34).
   - Minecraft then answers with the mob's health. ULTRAKILL gives the style points for the hit or kill at
     that moment (`StyleCalculator.HitCalculator`). A dead mob's stand-in stops taking hits.
   - Weapon mechanics:
@@ -508,7 +748,9 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
   - The player's damage, after Minecraft's own checks (creative, difficulty, shields, the hurt cooldown),
     is cancelled before Steve's health changes and sent to V1 ×5 (`PlayerMixin`). V1 takes it with its
     usual hurt flash and brief invincibility. Falling, drowning, starving, the void and suffocation are
-    dropped: V1 doesn't take those in ULTRAKILL.
+    dropped: V1 doesn't take those in ULTRAKILL. Since round 35b the player can't drown at all while V1 drives
+    (`LivingEntityMixin`: `canBreatheUnderwater`, on both sides): its air doesn't run down, so there's no drowning
+    hurt and no drowning sound (which had still played, the user's report), and no bubbles.
   - **Parries:** Minecraft sends the arrows (not stuck in a block) and fireballs (ghasts', blazes', wither
     skulls, breeze wind charges) near the player, except the player's own (`Projectiles`). ULTRAKILL keeps a
     bare object with a `ParryReceiver` for each, without a collider, so none of its physics sees it
@@ -585,7 +827,10 @@ Minecraft 26.3 + Fabric (mc/)                         ULTRAKILL + BepInEx 5 (uk/
     the Minecraft side the player's damage goes through armor, Resistance and absorption first, its healing and
     knockback go to V1, and a patch on `NewMovement.GetHurt` lets a totem in Steve's hand save V1.
   - The Sandbox's respawn checkpoint follows V1 while it stands on the ground, so after a death V1 comes
-    back nearby. ULTRAKILL reads its restart key (R) through Unity's old input manager, which the
+    back nearby. Its children stay where they are when it moves (`Arena.PlaceCheckpoint`, round 35c): one of them, "Fake
+    Room(Clone)", has a gore zone, and a nailgun magnet (`Harpoon`) that sticks in a wall hangs from the nearest gore zone, so
+    before any enemy had bled one would follow V1 about (the user's report: "sometimes when the player shoots a nailgun magnet it
+    would teleport to them"). ULTRAKILL reads its restart key (R) through Unity's old input manager, which the
     forwarded keys don't reach, so the plugin restarts on a forwarded R itself.
 - **ULTRAKILL's window:** fullscreen ULTRAKILL minimizes itself when it loses focus, and a minimized game
   stops rendering. So while V1 plays, the plugin keeps it in a window behind Minecraft's, with Minecraft's
@@ -607,7 +852,7 @@ first, because it locks the plugin DLL. The pieces:
   installed ULTRAKILL (`-p:UltrakillDir=...`) and the profile's BepInEx (`-p:BepInExDir=...`); nothing from
   them is copied into this folder. Copy `uk\bin\Release\UKPassthrough.dll` to the profile's
   `BepInEx\plugins\UKPassthrough\`.
-- **Minecraft mod:** `cd mc` then `gradlew build` (JDK 25). The jar is `mc\build\libs\ukpassthrough-0.1.3.jar`.
+- **Minecraft mod:** `cd mc` then `gradlew build` (JDK 25). The jar is `mc\build\libs\ukpassthrough-0.2.0.jar`.
   - While maven.fabricmc.net is unreachable, build from the Gradle cache and the Fabric API jar in
     `mc\libs\fabric-api\` (from Modrinth):
     `gradlew build -Ploom_version=1.17.20 -Ploader_version=0.19.3 -PlocalFabricApi`
@@ -704,6 +949,67 @@ first, because it locks the plugin DLL. The pieces:
     10 s; ULTRAKILL's log says how many water boxes there are and what building them cost.
   - `UKPASSTHROUGH_MASK_DEBUG=1` shows the stain mask instead of ULTRAKILL's picture: magenta where
     something stands in front of the terrain.
+  - `UKPASSTHROUGH_DEMO=46` checks online multiplayer (round 34), the host's side (`DevMultiplayer.java`): it opens the dev world to
+    LAN on port 25570 (signing in switched off for the test's offline guest) and waits up to 4 minutes for a second Minecraft to join:
+    `tools\start_installed.py --guest` (the launcher installation's files as "Guest", in `game\minecraft-guest`, its link on port
+    25601) with `tools\fake_guest.py` as its ULTRAKILL. Then: the guest put 5 blocks east of V1, screenshots of its V1 as ULTRAKILL
+    draws it (first person and third), V1's revolver at the guest while the guest's fake ULTRAKILL shoots back, both put back, a husk
+    beside the guest (its windups and hits go to the guest; the guest's shots kill it), and "M0" to "M6" lines with what the server has
+    of each player's V1. `fake_guest.py` also explodes a rocket and swings the Jackhammer beside it, sends an impact frame, dies, comes
+    back and keeps one of ULTRAKILL's enemies for 5 s, and ends with a summary ("PASS": V1 was hurt, the host's V1 seen, every hit
+    answered). With `UKPASSTHROUGH_DEMO=47` the guest takes its own F2 screenshots and logs whether the host's player is drawn.
+    Start the guest's java with PowerShell's `Start-Process` (`start_installed.py --guest --print` writes its arguments to a file):
+    started from Git Bash or Python the second Minecraft has crashed while loading, and through WMI it gets no desktop to draw on.
+    Round 35 added a second part (the host's "M7" to "M10"): the pvp rule off, the guest 8 blocks east, a Filth 2 blocks from V1
+    (the host's targets probe every 2 s), then the host aims at the guest's own enemy and shoots it five times. `fake_guest.py`
+    waits for the host's enemy in its mob list (flag 16) and the `ghosts` look, shoots it lightly (it turns to the guest), keeps an
+    enemy of its own made from that look 3 blocks south (dies after two of the host's hits: `ukkilled` and a dead look), and kills
+    the host's enemy (`ghostkill` back); its "PASS" needs those too. The guest's fake ULTRAKILL draws no picture, so the guest's
+    Minecraft draws the host as Steve (round 35's rule).
+  - `UKPASSTHROUGH_DEMO=48` (round 35, `DevSync.java`): ULTRAKILL held to 30 fps (`{"t":"debug","what":"fps","cap":30}`, `cap` 0 puts
+    its own back), a still Filth and a husk's blood ahead, then turns and strafes the old way and the new (`FrameOverlay.syncCamera`),
+    and again at ULTRAKILL's own frame rate; each part logs `FrameOverlay.takeSlip` (how far the world's camera was from the shown
+    picture's, and how much older it was than ULTRAKILL's newest), with F2 shots S1 to S4.
+  - `UKPASSTHROUGH_DEMO=49` (round 35b, `DevSync.run49`, `StainProbe.java`): what's on screen, not just the cameras. Each new picture's
+    stain plane is traced, pixel by pixel, through the camera the world was drawn from onto the flat floor into 0.1-block cells;
+    standing still that's the blood as it lies (the reference), and moving, the offset that best matches the reference is how far
+    the blood is shown off it. The same picture is traced through the cameras of the frames 2 and 1 before and 1 after too: the one
+    that gives 0 is the camera it was really drawn with. Parts: R the reference, A to G the old and new ways at 30 and 60 fps
+    turning and strafing back and forth and standing still, H to J a flat grey square in ULTRAKILL's picture
+    (`{"t":"debug","what":"marker","flat":true}`) measured the same way, K that with the overlay drawn as before
+    (`{"t":"debug","what":"overlayatend","on":0}`), then V1 30 s in a pool 5 deep (its air every 5 s). Lines start "demo 48+".
+  - `UKPASSTHROUGH_DEMO=50` (round 35c, `DevSync.run50`): the Attractor nailgun's magnets into a stone wall before anything has bled,
+    one with the checkpoint's rooms moved along with it as before (`{"t":"debug","what":"checkpointrooms","on":0}`) while V1 strafes,
+    one with them kept in place; `{"t":"debug","what":"magnets"}` logs each magnet (place, what holds it, the gore zones) every
+    second in ULTRAKILL's log. Measured: the old way the magnet kept 8.3 units from V1 as it went (z 207.6, 201.5, 193.2, 185.0);
+    the new way both magnets stayed put (V1 8.4 then 23.5 units away).
+  - `UKPASSTHROUGH_DEMO=51` (round 35c, `DevMultiplayer.shots`), with `fake_guest.py --shots` and the guest as for demo 46: the host
+    faces a stone wall 12 east, the guest 6 south, and fires the revolver, the Attractor (sawblades, then a magnet), a rocket into
+    the floor, the pump shotgun (slot 2's second: its first on this PC is the Jackhammer) and the railcannon. The fake guest counts
+    the `fx` that reach it and sends each batch back 1.5 s later 3 blocks south as its own, so the host's F2 shots S1 to S5 show the
+    copies alone; `{"t":"debug","what":"sharedshots"}` logs the counts (records by kind and why: new, full, drift, turn, size,
+    brief), with `"trace":1` each correction's reason. "PASS" needs projectiles, ends, beams and explosions.
+  - `UKPASSTHROUGH_DEMO=52` (round 36, `DevMultiplayer.round36`), with `fake_guest.py --r36` and the guest started with
+    `UKPASSTHROUGH_DEMO=53` (it turns its PvP on): the host's revolver at the guest with its own PvP off, then on, and the guest's
+    hits on the host each time; a coin with Coins Hit Players on and off (the guest 5 blocks off, a still zombie 9); a Filth by the
+    guest, F7 to Steve (screenshots S1 first person, S2 third, Steve's head turned 90 degrees, `FrameOverlay.takeSteveStats`), F7
+    back; V1 killed (`damage ... generic`) and R three times: the old way (`restartreload` on, `ServerUkEnemies.handovers` off, the
+    world spawn 200 east), the world spawn by the guest, 200 east; then the guest sent 200 east. "enemies on the server" lines say
+    who owns which enemy at each step; the fake guest takes the enemy it's handed (as its enemy 900, at half the health) and lets it
+    go on `release`. "PASS" needs all six hits answered and an enemy handed there and away.
+  - `UKPASSTHROUGH_DEMO=54` (round 37, `DevMultiplayer.round37`), with `fake_guest.py --r37` and the guest started with
+    `UKPASSTHROUGH_DEMO=55`, or alone with `UKPASSTHROUGH_SOLO=1` (no guest; part F then finds no enemy of the guest's): this player
+    as Steve with a diamond sword. A: a Filth bites him, then `{"t":"debug","what":"steveautoparry","on":1}` clicks whenever
+    something parryable is within reach; B: the sword (`gameMode.attack`) on a still Filth; C: a Stray's shot parried (with an
+    `enemyground` trace); D: a still Filth behind his hand and sword, shots S5a (hand mask off, `FrameOverlay.handMask`) and S5b (on);
+    E: 2 s of walking (`SteveCamera.takeStats`, `{"t":"debug","what":"stevesounds"}` counts V1's skipped footsteps and landings);
+    S6 third person with the guest's V1 behind him; F: the fake guest's enemy 901 hits him and his sword hits it. "PASS" needs its
+    hits answered and the sword's `ukhurt` on 901.
+  - `UKPASSTHROUGH_DEMO=56` (round 38, `DevMultiplayer.round38`, alone): this player as Steve with resistance V. S: a left click
+    looking at the floor ("steve's parry: the punch is out … a floor or wall: … ahead"); H: a Stray and a Filth, Steve's fist (a click and
+    a hit) on the nearer every 2 s, 8 times, with `{"t":"debug","what":"enemyground","for":75,"every":0.5}` (each enemy's place, body,
+    agent, falling, knockback, grounded and speed); K: three Filths and three Strays killed with the sword ("steve's kill"). The kill push
+    is `{"t":"debug","what":"stevekill","push":share}`.
 - **Launcher installation:** `tools\setup_minecraft.py --loader <version> --mods <jars>` (the launcher must be
   closed). It does what the Fabric installer does, with every library checked against its SHA-1.
 

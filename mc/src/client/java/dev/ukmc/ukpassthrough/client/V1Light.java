@@ -28,13 +28,14 @@ final class V1Light {
 
 	static void tick(final Minecraft minecraft) {
 		V1State.Pose p = V1State.live();
-		if (!Control.driving() || p == null || minecraft.level == null) {
+		boolean watching = Control.watching() && minecraft.player != null;
+		if (((!Control.driving() || p == null) && !watching) || minecraft.level == null) {
 			sent.set(-1.0F);
 			return;
 		}
 
-		// the camera's block, or the one above it when V1 slides with its camera inside a block
-		BlockPos at = BlockPos.containing(p.x(), p.y(), p.z());
+		// the camera's block, or the one above it when V1 slides with its camera inside a block; while Steve watches (round 36), his eyes'
+		BlockPos at = watching ? BlockPos.containing(minecraft.player.getEyePosition()) : BlockPos.containing(p.x(), p.y(), p.z());
 		int block = Math.max(minecraft.level.getBrightness(LightLayer.BLOCK, at), minecraft.level.getBrightness(LightLayer.BLOCK, at.above()));
 		int sky = Math.max(minecraft.level.getBrightness(LightLayer.SKY, at), minecraft.level.getBrightness(LightLayer.SKY, at.above()));
 		Vector3f c = color(minecraft.gameRenderer.gameRenderState().lightmapRenderState, block, sky);

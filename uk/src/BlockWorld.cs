@@ -723,6 +723,40 @@ namespace UKPassthrough
             return this.sections.TryGetValue(new Vector3Int(x >> 4, y >> 4, z >> 4), out SectionData s) && s.IsFull(x & 15, y & 15, z & 15);
         }
 
+        /// <summary>
+        /// The collision of the section whose blocks are solid at this point (Minecraft coordinates: inside a full block, or inside one of a
+        /// slab's or stair's boxes), or null. Round 38 (<see cref="EnemyGround"/>): the blocks are only their faces here, so a ground check
+        /// wholly inside one touches nothing.
+        /// </summary>
+        public Collider SolidColliderAt(double x, double y, double z)
+        {
+            int bx = Mathf.FloorToInt((float)x), by = Mathf.FloorToInt((float)y), bz = Mathf.FloorToInt((float)z);
+            var key = new Vector3Int(bx >> 4, by >> 4, bz >> 4);
+            if (!this.sections.TryGetValue(key, out SectionData s) || !this.views.TryGetValue(key, out View v) || v.Collider == null || !v.Collider.enabled
+                || v.Collider.sharedMesh == null)
+            {
+                return null;
+            }
+
+            Shape shape = s.ShapeAt(bx & 15, by & 15, bz & 15);
+            if (shape.Kind == Shape.Full)
+            {
+                return v.Collider;
+            }
+
+            float[] b = shape.Kind == Shape.Boxes ? shape.BoxData : null;
+            float lx = (float)(x - bx), ly = (float)(y - by), lz = (float)(z - bz);
+            for (int k = 0; b != null && k + 5 < b.Length; k += 6)
+            {
+                if (lx >= b[k] && lx <= b[k + 3] && ly >= b[k + 1] && ly <= b[k + 4] && lz >= b[k + 2] && lz <= b[k + 5])
+                {
+                    return v.Collider;
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>Development ({"t":"debug","what":"staleground","net":0}): <see cref="KeepGroundHonest"/> off, to see the bug it stops.</summary>
         public bool HonestGround { get; set; } = true;
 

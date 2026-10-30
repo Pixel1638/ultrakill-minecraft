@@ -12,11 +12,18 @@ if not exist "%PROFILE%\BepInEx\core\BepInEx.Preloader.dll" (
   pause
   exit /b 1
 )
-rem BepInEx 5.4.21 (this profile) needs Doorstop 3; a profile with BepInEx 5.4.23 leaves Doorstop 4 there, which ignores these arguments
+rem BepInEx 5.4.21 comes with Doorstop 3, BepInEx 5.4.23 (r2modman updated the profile to it on 2026-10-28) with Doorstop 4:
+rem each needs its own winhttp.dll in ULTRAKILL's folder, and they take different arguments
 fc /b "%PROFILE%\winhttp.dll" "%ULTRAKILL%\winhttp.dll" >nul 2>nul
 if errorlevel 1 (
   copy /y "%PROFILE%\winhttp.dll" "%ULTRAKILL%\winhttp.dll" >nul
   copy /y "%PROFILE%\doorstop_config.ini" "%ULTRAKILL%\doorstop_config.ini" >nul
   echo Put the "UK Passthrough" profile's doorstop in ULTRAKILL's folder, as r2modman does when it starts that profile.
 )
-start "" "%STEAM%" -applaunch 1229490 --doorstop-enable true --doorstop-target "%PROFILE%\BepInEx\core\BepInEx.Preloader.dll"
+set "DOORSTOP=3"
+if exist "%PROFILE%\.doorstop_version" set /p DOORSTOP=<"%PROFILE%\.doorstop_version"
+if "%DOORSTOP:~0,1%"=="4" (
+  start "" "%STEAM%" -applaunch 1229490 --doorstop-enabled true --doorstop-target-assembly "%PROFILE%\BepInEx\core\BepInEx.Preloader.dll"
+) else (
+  start "" "%STEAM%" -applaunch 1229490 --doorstop-enable true --doorstop-target "%PROFILE%\BepInEx\core\BepInEx.Preloader.dll"
+)

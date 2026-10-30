@@ -11,7 +11,8 @@
 //   of it each pixel takes (stain_keep.fsh, StainMask.compose): none where something (a mob) stands in front of the block, all
 //   on the block itself, and on grass or a flower in front of it as much as the plant stands close to it (round 29d).
 //   Sampler2, the depth with everything solid, is only read by the mask debug view.
-// - then the picture over that, with premultiplied alpha: solid things cover, glows (colour with alpha 0) add light.
+// - then the picture over that, with premultiplied alpha: solid things cover, glows (colour with alpha 0) add light. With HAND_MASK
+//   (while Steve watches, round 37) Sampler1 is the depth Steve's hand was drawn with (0 wherever it isn't): left out there.
 
 // as in position_tex_color.fsh (a copy of dynamicimports.glsl)
 layout(std140) uniform DynamicTransforms {
@@ -63,6 +64,11 @@ void main() {
 
     fragColor = vec4(mix(vec3(1.0), BLOOD, blood * BLOOD_OPACITY * keep), 1.0);
 #else
+#ifdef HAND_MASK
+    if (texelFetch(Sampler1, ivec2(gl_FragCoord.xy), 0).r > 0.0) {
+        discard;
+    }
+#endif
     vec4 color = texture(Sampler0, texCoord0) * vertexColor;
     // nothing there (most of the screen)
     if (color.a < NONE && color.r + color.g + color.b < NONE) {

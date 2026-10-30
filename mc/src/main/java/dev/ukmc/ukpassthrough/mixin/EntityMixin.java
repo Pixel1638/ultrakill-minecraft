@@ -1,6 +1,6 @@
 package dev.ukmc.ukpassthrough.mixin;
 
-import dev.ukmc.ukpassthrough.UKPassthrough;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class EntityMixin {
 	@Inject(method = "isAffectedByBlocks", at = @At("HEAD"), cancellable = true)
 	private void ukpassthrough$v1InBlocks(final CallbackInfoReturnable<Boolean> cir) {
-		if (UKPassthrough.v1Driving && (Object) this instanceof Player player && !player.isSpectator() && !player.isRemoved()) {
+		if ((Object) this instanceof Player player && V1Players.driving(player) && !player.isSpectator() && !player.isRemoved()) {
 			cir.setReturnValue(true);
 		}
 	}

@@ -15,7 +15,8 @@ namespace UKPassthrough
     /// which hurts the real mob as the player's attack and answers with the result, which is when style
     /// points and kills count. Blood still sprays (and heals V1) as on a real enemy. A depth-only box per mob
     /// hides ULTRAKILL's effects behind it in the picture, but not the blood stains on the ground: Minecraft hides
-    /// those behind the mob's real shape (StainMask.java).
+    /// those behind the mob's real shape (StainMask.java). Since round 36 the players Minecraft draws itself (as Steve) have one
+    /// too, without a stand-in (since round 37 one per cube of the player's model, as Minecraft poses it: <see cref="OnShapes"/>).
     /// Hits from Minecraft's own weapons in V1's hand (a sword, an axe, the mace, a spear) happen in Minecraft; it tells of
     /// each one afterwards, and they bleed and score style here too (see <see cref="OnStrike"/>).
     /// A mob's melee hit on V1 winds up first, as ULTRAKILL's enemies' attacks do (round 16, see <see cref="OnWindup"/>): the
@@ -33,7 +34,10 @@ namespace UKPassthrough
         private const int LimbLayer = 10;
         /// <summary>ULTRAKILL's "EnemyTrigger" layer, an enemy's own collider: the Whiplash catches enemies there, and V1 can jump off them.</summary>
         private const int EnemyTriggerLayer = 12;
-        /// <summary>{"t":"mobs","m":[id, x, y, z, width, height, eye height, health, flags (1: on fire, 2: the Feedbacker uses it, 4: in the air off its feet), ...]}</summary>
+        /// <summary>
+        /// {"t":"mobs","m":[id, x, y, z, width, height, eye height, health, flags (1: on fire, 2: the Feedbacker uses it, 4: in the air off its feet,
+        /// 8: another player, 16: another player's ULTRAKILL enemy, 32: that player's V1 drives it, 64: V1's weapons can't hurt that player here), ...]}
+        /// </summary>
         private const int Stride = 9;
         /// <summary>
         /// Width x width x height in blocks from which a mob counts as heavy: the Whiplash pulls V1 to it, as to one of
@@ -93,6 +97,11 @@ namespace UKPassthrough
         private readonly List<int> gone = new List<int>();
         private Transform root;
         private Mesh cube;
+        /// <summary>The players Minecraft draws itself (round 37, <see cref="OnShapes"/>): each one's cubes, by entity id, and when the newest came.</summary>
+        private readonly Dictionary<int, List<Transform>> shapes = new Dictionary<int, List<Transform>>();
+        private float shapesAt;
+        /// <summary>Shapes older than this (s) are gone: Minecraft sends them every frame while its picture is shown.</summary>
+        private const float ShapesFor = 0.3f;
         private int nextHit;
         private float nextPull;
         private float nextStrikeFeel;
@@ -143,13 +152,15 @@ namespace UKPassthrough
                 int flags = (int)a[i + 8];
                 if (!this.standIns.TryGetValue(id, out StandIn s) || s == null)
                 {
-                    s = this.Create(id, w, h, eye, feet);
+                    s = this.Create(id, w, h, eye, feet, (flags & 8) != 0, (flags & 16) != 0);
                     this.standIns[id] = s;
                 }
 
                 s.Track(feet, hp, (flags & 1) != 0);
                 s.Usable = (flags & 2) != 0;
                 s.Airborne = (flags & 4) != 0;
+                s.V1 = (flags & 32) != 0;
+                s.NoPvp = (flags & 64) != 0;
             }
 
             this.gone.Clear();
@@ -188,6 +199,7 @@ namespace UKPassthrough
                 s.Die();
             }
 
+            s.LastHitter = hit.Hitter;
             // the same style ULTRAKILL gives for a hit or a kill on one of its own enemies (fire too: "FRIED"); a swing's parry has
             // its "PARRY", and the weapon's own hit its style (OnStrike)
             if (hit.Hitter != "enemy" && hit.Hitter != "swing")
@@ -231,6 +243,28 @@ namespace UKPassthrough
             {
                 style.shud.AddPoints(20, "ultrakill.fireworksweak", sourceWeapon, eid);
             }
+        }
+
+        /// <summary>
+        /// {"t":"ghostkill","id":entity} (round 35): this V1's hit killed another player's ULTRAKILL enemy there (its stand-in here, flag 16):
+        /// the kill's style, as for a mob that died of a hit, and it takes no more hits.
+        /// </summary>
+        public void OnGhostKill(JObject m)
+        {
+            int id = (int?)m["id"] ?? -1;
+            if (!this.standIns.TryGetValue(id, out StandIn s) || s == null || s.Eid.dead)
+            {
+                return;
+            }
+
+            s.Die();
+            StyleCalculator style = MonoSingleton<StyleCalculator>.Instance;
+            if (style != null)
+            {
+                style.HitCalculator(string.IsNullOrEmpty(s.LastHitter) ? "revolver" : s.LastHitter, s.Big ? "spider" : "zombie", "body", true, s.Eid, null);
+            }
+
+            Plugin.Log.LogInfo("ghosts: V1's " + s.LastHitter + " killed another player's enemy (entity " + id + "): its kill's style here");
         }
 
         /// <summary>
@@ -575,6 +609,12 @@ namespace UKPassthrough
                 }
             }
 
+            // the players' shapes stop coming when the picture stops going to Minecraft: none are left standing
+            if (this.shapes.Count > 0 && Time.unscaledTime - this.shapesAt > ShapesFor)
+            {
+                this.ClearShapes();
+            }
+
             // answers lost with the link don't wait forever
             if (this.pending.Count > 200)
             {
@@ -590,6 +630,7 @@ namespace UKPassthrough
             }
 
             this.pending.Clear();
+            this.ClearShapes();
         }
 
         /// <summary>
@@ -612,6 +653,148 @@ namespace UKPassthrough
                     cb.DrawMesh(this.cube, s.Box.localToWorldMatrix, erase, 0, this.blocks.EraserPass);
                 }
             }
+
+            foreach (List<Transform> shape in this.shapes.Values)
+            {
+                foreach (Transform part in shape)
+                {
+                    if (part != null && part.gameObject.activeSelf)
+                    {
+                        cb.DrawMesh(this.cube, part.localToWorldMatrix, erase, 0, this.blocks.EraserPass);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// {"t":"shapes","b":[entity id, cubes, then each cube's x, y, z, its turn's x, y, z, w and its size's x, y, z, ...]} (round 37): every
+        /// player Minecraft draws itself this frame (this one as Steve in third person, others as Steve), as its model's cubes are posed
+        /// (head, body, arms and legs as they swing), in blocks and Minecraft's axes. Each cube is a depth-only box here, as a mob's box,
+        /// so ULTRAKILL's things behind the player stay behind it. Round 36's boxes were the player's whole outline, a little bigger than
+        /// the player (the user: "the box around steve was still a bit too big so lets get it exact").
+        /// </summary>
+        public void OnShapes(JObject m)
+        {
+            this.shapesAt = Time.unscaledTime;
+            var seen = new HashSet<int>();
+            if (m["b"] is JArray a)
+            {
+                int i = 0;
+                while (i + 1 < a.Count)
+                {
+                    int id = (int)a[i];
+                    int n = (int)a[i + 1];
+                    i += 2;
+                    if (n < 0 || i + n * 10 > a.Count)
+                    {
+                        break;
+                    }
+
+                    seen.Add(id);
+                    if (!this.shapes.TryGetValue(id, out List<Transform> shape))
+                    {
+                        shape = new List<Transform>();
+                        this.shapes[id] = shape;
+                        Plugin.Log.LogInfo("shapes: player " + id + " is drawn by Minecraft (as Steve): its " + n + " cubes are depth-only boxes here");
+                    }
+
+                    while (shape.Count < n)
+                    {
+                        Transform part = this.MakeShapePart("player " + id);
+                        if (part == null)
+                        {
+                            return;
+                        }
+
+                        shape.Add(part);
+                    }
+
+                    for (int k = 0; k < shape.Count; k++)
+                    {
+                        Transform part = shape[k];
+                        if (k >= n)
+                        {
+                            part.gameObject.SetActive(false);
+                            continue;
+                        }
+
+                        int j = i + k * 10;
+                        part.gameObject.SetActive(true);
+                        // Minecraft's x is mirrored here (Coords): a turn about the mirrored axes goes the other way
+                        part.SetPositionAndRotation(Coords.ToUnity((double)a[j], (double)a[j + 1], (double)a[j + 2]),
+                            new Quaternion((float)a[j + 3], -(float)a[j + 4], -(float)a[j + 5], (float)a[j + 6]));
+                        part.localScale = new Vector3((float)a[j + 7], (float)a[j + 8], (float)a[j + 9]) * Coords.Scale;
+                    }
+
+                    i += n * 10;
+                }
+            }
+
+            var gone = new List<int>();
+            foreach (int id in this.shapes.Keys)
+            {
+                if (!seen.Contains(id))
+                {
+                    gone.Add(id);
+                }
+            }
+
+            foreach (int id in gone)
+            {
+                this.RemoveShape(id);
+                Plugin.Log.LogInfo("shapes: player " + id + " is no longer drawn by Minecraft here");
+            }
+        }
+
+        private void RemoveShape(int id)
+        {
+            foreach (Transform part in this.shapes[id])
+            {
+                if (part != null)
+                {
+                    Object.Destroy(part.gameObject);
+                }
+            }
+
+            this.shapes.Remove(id);
+        }
+
+        private void ClearShapes()
+        {
+            foreach (int id in new List<int>(this.shapes.Keys))
+            {
+                this.RemoveShape(id);
+            }
+        }
+
+        /// <summary>A depth-only box for one of a player's cubes, under the stand-ins' root (null without the depth-only material).</summary>
+        private Transform MakeShapePart(string name)
+        {
+            if (this.blocks.MobOccluder == null)
+            {
+                return null;
+            }
+
+            if (this.root == null)
+            {
+                this.root = new GameObject("UKPassthrough Mobs").transform;
+            }
+
+            if (this.cube == null)
+            {
+                GameObject probe = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                this.cube = probe.GetComponent<MeshFilter>().sharedMesh;
+                Object.Destroy(probe);
+            }
+
+            var go = new GameObject("cube of " + name);
+            go.transform.SetParent(this.root, false);
+            go.AddComponent<MeshFilter>().sharedMesh = this.cube;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = this.blocks.MobOccluder;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            return go.transform;
         }
 
         /// <summary>The Sandbox went away, and the stand-ins with it.</summary>
@@ -619,6 +802,7 @@ namespace UKPassthrough
         {
             this.standIns.Clear();
             this.pending.Clear();
+            this.shapes.Clear();
             this.root = null;
             HiddenFires.Clear();
         }
@@ -634,8 +818,10 @@ namespace UKPassthrough
         /// <param name="lightTarget">HookArm's lightTarget: whether the enemy comes to V1 (true) or V1 goes to it</param>
         public void Whiplash(StandIn s, HookArm hook, ref bool lightTarget)
         {
-            if (s.Heavy)
+            if (s.Heavy || s.Player || s.Ghost)
             {
+                // another player's V1 isn't pulled in (its own client moves it): V1 goes to it, as to a heavy mob (round 34); nor another
+                // player's ULTRAKILL enemy, which its owner's ULTRAKILL moves (round 35)
                 lightTarget = false;
             }
 
@@ -753,6 +939,19 @@ namespace UKPassthrough
                 return;
             }
 
+            if (s.Ghost && hitter == "enemy")
+            {
+                // ULTRAKILL's enemies don't fight another player's (round 35), as they don't fight each other
+                return;
+            }
+
+            if (s.Player && s.NoPvp && hitter != "enemy")
+            {
+                // another player where players can't hurt each other (round 35: there for ULTRAKILL's enemies to go for): V1's own hit stops
+                // on it and does nothing, as Minecraft's arrows bounce off a player there
+                return;
+            }
+
             if (damage <= 0f)
             {
                 this.Launch(s, force);
@@ -775,7 +974,9 @@ namespace UKPassthrough
             s.Bleed(target, damage, head, hitter, fromExplosion);
             // one of ULTRAKILL's own enemies (round 18): Minecraft makes it that enemy's attack, so the mob fights back at it
             int by = hitter == "enemy" && Arena.Current != null ? Arena.Current.Infighting.AttackerOf(s) : 0;
-            this.SendHit(s, damage, head, hitter, fromExplosion, force, sourceWeapon, parry, by);
+            // on another player (round 35): what the attack would do to V1 here, which that player's V1 takes there
+            float v1 = hitter == "enemy" && s.Player ? Infighting.V1DamageOf(damage) : 0f;
+            this.SendHit(s, damage, head, hitter, fromExplosion, force, sourceWeapon, parry, by, v1);
         }
 
         /// <summary>
@@ -810,7 +1011,7 @@ namespace UKPassthrough
         }
 
         /// <summary>A hit to Minecraft ({"t":"hit",...,"by":ULTRAKILL's enemy for hitter "enemy"}), answered by a "hitres" (<see cref="OnHitResult"/>).</summary>
-        private void SendHit(StandIn s, float damage, bool head, string hitter, bool fromExplosion, Vector3 force, GameObject sourceWeapon, bool parry, int by)
+        private void SendHit(StandIn s, float damage, bool head, string hitter, bool fromExplosion, Vector3 force, GameObject sourceWeapon, bool parry, int by, float v1 = 0f)
         {
             int hid = ++this.nextHit;
             Plugin.Log.LogDebug("hit " + hid + ": mob " + s.Id + ", " + damage.ToString("0.###") + " (" + hitter + (head ? ", head" : "") + (parry ? ", parry" : "") + (by != 0 ? ", by " + by : "") + (s.Airborne ? ", in the air" : "") + ")");
@@ -837,10 +1038,15 @@ namespace UKPassthrough
                 m["by"] = by;
             }
 
+            if (v1 > 0f)
+            {
+                m["v1"] = v1;
+            }
+
             this.link.Send(m);
         }
 
-        private StandIn Create(int id, float w, float h, float eye, Vector3 feet)
+        private StandIn Create(int id, float w, float h, float eye, Vector3 feet, bool player, bool ghost)
         {
             if (this.root == null)
             {
@@ -895,7 +1101,9 @@ namespace UKPassthrough
             eid.overrideCenter = bodyBox.transform;
 
             Transform box = null;
-            if (this.blocks.MobOccluder != null)
+            // not for another player (round 34): ULTRAKILL draws its V1 (Puppets), which the box would cut through; nor for another
+            // player's ULTRAKILL enemy, drawn here too (Ghosts, round 35)
+            if (this.blocks.MobOccluder != null && !player && !ghost)
             {
                 var hide = new GameObject("depth only");
                 hide.transform.SetParent(go.transform, false);
@@ -912,6 +1120,8 @@ namespace UKPassthrough
 
             var s = go.AddComponent<StandIn>();
             s.Init(this, id, eid, feet, eid.bigEnemy, w * w * h >= HeavyVolume, bodyBox, headBox, box);
+            s.Player = player;
+            s.Ghost = ghost;
             go.SetActive(true);
             return s;
         }
@@ -973,6 +1183,27 @@ namespace UKPassthrough
 
         /// <summary>Heavy for the Whiplash: it pulls V1 to it (see <see cref="Mobs.Whiplash"/>).</summary>
         public bool Heavy { get; private set; }
+
+        /// <summary>
+        /// Another player (round 34; since round 35 also where players can't hurt each other, if its V1 drives it, for ULTRAKILL's enemies to
+        /// go for): ULTRAKILL draws its V1 there (<see cref="Puppets"/>).
+        /// </summary>
+        public bool Player { get; set; }
+
+        /// <summary>Another player's ULTRAKILL enemy (round 35): drawn here as a copy (<see cref="Ghosts"/>), its hits go on to that player's ULTRAKILL.</summary>
+        public bool Ghost { get; set; }
+
+        /// <summary>Another player whose V1 drives it (round 35): ULTRAKILL's enemies here may go for it (<see cref="Infighting"/>).</summary>
+        public bool V1 { get; set; }
+
+        /// <summary>
+        /// Another player that V1's weapons can't hurt (since round 36: PvP isn't on for both, or the server's pvp rule): it's here only for
+        /// ULTRAKILL's enemies to go for, and coins leave it alone.
+        /// </summary>
+        public bool NoPvp { get; set; }
+
+        /// <summary>The hitter of V1's last hit on it that Minecraft answered (for a kill that comes later: <see cref="Mobs.OnGhostKill"/>).</summary>
+        public string LastHitter { get; set; }
 
         /// <summary>A right click with an empty hand does something to it in Minecraft (a villager): the Feedbacker uses it instead of hitting it (see <see cref="Punches.UseMob"/>).</summary>
         public bool Usable { get; set; }

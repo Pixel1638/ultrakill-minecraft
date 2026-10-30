@@ -1,5 +1,8 @@
 package dev.ukmc.ukpassthrough;
 
+import dev.ukmc.ukpassthrough.server.ServerHits;
+import dev.ukmc.ukpassthrough.server.ServerLink;
+import dev.ukmc.ukpassthrough.server.V1Players;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -12,7 +15,7 @@ import net.minecraft.world.entity.Mob;
 /**
  * Mobs' melee hits on V1 wind up first, as ULTRAKILL's enemies' do, so V1 can parry them (round 16). Minecraft's mobs hit the
  * moment they decide to (Mob.doHurtTarget); while V1 drives, a hit on the player is held back for {@link #windupTicks}
- * (MobMixin) and ULTRAKILL hears of it ({@link UKPassthrough#v1Windup}): it shows its parry flash on the mob, and a Feedbacker
+ * (MobMixin) and that player's ULTRAKILL hears of it (ServerHits.windup): it shows its parry flash on the mob, and a Feedbacker
  * punch on it meanwhile parries it ({@link #parried}). Otherwise the hit lands when the time is up, as Minecraft would have
  * done it (the mob's own attack, knockback and effects included), if the mob still reaches V1 then: a V1 that dashed away
  * isn't hit. Most mobs hit through Mob.doHurtTarget (MobMixin); iron golems, hoglins, zoglins and bees have their own
@@ -21,10 +24,8 @@ import net.minecraft.world.entity.Mob;
  * Server thread.
  */
 public final class MeleeWindups {
-	/** 0.3 s: about a Filth's bite. */
+	/** 0.3 s: about a Filth's bite. The windup on each V1 is its player's balance setting (round 30; ServerLink.windupTicks). */
 	public static final int WINDUP_TICKS = 6;
-	/** The windup now (the client sets it from the balance settings, round 30; {@link #WINDUP_TICKS} by default). */
-	public static volatile int windupTicks = WINDUP_TICKS;
 	private static final Map<Integer, Pending> PENDING = new HashMap<>();
 	/** A held-back hit lands now: doHurtTarget lets it through. */
 	private static boolean landing;
@@ -46,10 +47,9 @@ public final class MeleeWindups {
 
 	/** At the head of a mob's attack on {@code player}: true when it's held back for now; {@code land} does it again when its time is up. */
 	public static boolean holdBack(final Mob mob, final ServerLevel level, final ServerPlayer player, final Runnable land) {
-		UKPassthrough.V1Windup windup = UKPassthrough.v1Windup;
 		// a dying mob (a slime that still touches V1) doesn't attack at all: Minecraft's own checks say so, and a windup for it
 		// was dropped every tick and started again the next
-		if (landing || !UKPassthrough.v1Driving || windup == null || !mob.isAlive()) {
+		if (landing || !V1Players.driving(player) || !mob.isAlive()) {
 			return false;
 		}
 
@@ -57,10 +57,11 @@ public final class MeleeWindups {
 		// every tick, a ramming goat too)
 		if (!PENDING.containsKey(mob.getId())) {
 			int now = level.getServer().getTickCount();
+			int windupTicks = ServerLink.windupTicks(player);
 			PENDING.put(mob.getId(), new Pending(mob, player, now + windupTicks, land));
 			lastWindupTick = now;
 			lastWindupMob = mob.getId();
-			windup.windup(mob, windupTicks * 50);
+			ServerHits.windup(player, mob, windupTicks * 50);
 		}
 
 		return true;

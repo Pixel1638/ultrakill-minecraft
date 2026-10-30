@@ -74,6 +74,15 @@ namespace UKPassthrough
         /// <summary>The picture goes to Minecraft (for patches, which have no instance at hand).</summary>
         public static bool Running { get; private set; }
 
+        /// <summary>ULTRAKILL's HUD canvas is in the picture: while V1 plays, not while Steve watches (round 36, <see cref="SteveView"/>).</summary>
+        public bool Hud { get; set; } = true;
+
+        /// <summary>
+        /// The overlay camera is drawn by hand at the end of each frame (round 35, <see cref="EndOfFrame"/>); false is the old way, by Unity
+        /// with the other cameras (development: {"t":"debug","what":"overlayatend","on":0}).
+        /// </summary>
+        public static bool OverlayAtEnd { get; set; } = true;
+
         public void SetActive(bool on)
         {
             if (on == this.active)
@@ -180,13 +189,35 @@ namespace UKPassthrough
                 Replace(ref this.oilMask, new RenderTexture(SharedFrame.OilSize(w), SharedFrame.OilSize(h), 0, RenderTextureFormat.ARGB32) { name = "UKPassthrough Gasoline", filterMode = FilterMode.Bilinear });
             }
 
-            this.overlay.enabled = true;
+            this.overlay.enabled = !OverlayAtEnd;
+            // the HUD canvas is the only thing on the UI layer in front of it: left out, the picture is mainTex alone
+            this.overlay.cullingMask = this.Hud ? 1 << UiLayer : 0;
+        }
+
+        /// <summary>
+        /// At the end of each frame, after ULTRAKILL has drawn everything (Arena's coroutine, WaitForEndOfFrame): the overlay camera copies
+        /// the frame and draws the HUD over it, and the picture goes to Minecraft (round 35). Left to Unity, it was drawn before ULTRAKILL's
+        /// main camera: Unity draws cameras with a texture of their own first, whatever their depth, so each picture (and its stains) was the
+        /// frame before's, sent with this frame's camera. Measured (demo 49, 30 fps): the blood and a grey square on the floor lay where the
+        /// frame before's camera put them, 0.06 blocks off turning and 0.2 strafing, through the picture's own camera.
+        /// </summary>
+        public void EndOfFrame()
+        {
+            if (this.active && OverlayAtEnd && this.overlay != null && this.target != null && this.overlay.targetTexture == this.target)
+            {
+                this.overlay.Render();
+            }
         }
 
         private void BeforeRender(Camera cam)
         {
             if (cam != null && cam == this.mainCam)
             {
+                if (ProbeCamera)
+                {
+                    this.NoteCamera(cam);
+                }
+
                 this.DrawStains();
                 return;
             }
@@ -252,6 +283,7 @@ namespace UKPassthrough
                 this.Mobs.DrawErase(this.stains);
             }
 
+
             // mainTex's size and format, as ULTRAKILL's own stain buffer: the decals then land as they do there
             if (this.stainColor == null || this.stainColor.width != pp.mainTex.width || this.stainColor.height != pp.mainTex.height)
             {
@@ -297,6 +329,43 @@ namespace UKPassthrough
             this.stains.SetRenderTarget(pp.mainTex.colorBuffer);
         }
 
+        /// <summary>
+        /// Development ({"t":"debug","what":"probecamera","on":1}, round 35): as the main camera starts drawing, how far it is from the camera
+        /// the last camera message reported (and in which frame that was sent), and how far its view matrix is from its own transform;
+        /// the most of each, logged once a second.
+        /// </summary>
+        public static bool ProbeCamera { get; set; }
+
+        private float probeTurn, probeMoved, probeMatrix;
+        private int probeFrames, probeOtherFrame;
+        private float nextProbe;
+
+        private void NoteCamera(Camera cam)
+        {
+            Transform t = cam.transform;
+            if (Arena.SentFrame != Time.frameCount)
+            {
+                this.probeOtherFrame++;
+            }
+
+            this.probeTurn = Mathf.Max(this.probeTurn, Quaternion.Angle(t.rotation, Arena.SentRotation));
+            this.probeMoved = Mathf.Max(this.probeMoved, Vector3.Distance(t.position, Arena.SentPosition) / Coords.Scale);
+            Vector3 viewForward = -(Vector3)cam.cameraToWorldMatrix.GetColumn(2);
+            this.probeMatrix = Mathf.Max(this.probeMatrix, Vector3.Angle(viewForward, t.forward));
+            this.probeFrames++;
+            if (Time.unscaledTime < this.nextProbe)
+            {
+                return;
+            }
+
+            this.nextProbe = Time.unscaledTime + 1f;
+            Plugin.Log.LogInfo("camera probe: " + this.probeFrames + " frames; as the main camera draws, it's at most " + this.probeTurn.ToString("0.00") + " degrees and "
+                + this.probeMoved.ToString("0.000") + " blocks from the camera message's, which came from another frame " + this.probeOtherFrame + " times; its view matrix at most "
+                + this.probeMatrix.ToString("0.00") + " degrees from its transform");
+            this.probeTurn = this.probeMoved = this.probeMatrix = 0f;
+            this.probeFrames = this.probeOtherFrame = 0;
+        }
+
         private static void Replace(ref RenderTexture texture, RenderTexture with)
         {
             if (texture != null)
@@ -321,13 +390,19 @@ namespace UKPassthrough
                 return;
             }
 
-            // the pose this picture was rendered from, for Minecraft (the main camera is back at V1's eyes by now)
+            // the pose this picture was rendered from, for Minecraft (the main camera is back at V1's eyes by now); while Steve watches
+            // (round 36), Minecraft's own camera, with its number for the frame's
             Transform t = cc.cam.transform;
             ThirdPerson third = Arena.Current?.ThirdPerson;
-            bool moved = third != null && third.Active;
-            Coords.ToMinecraft(moved ? third.CameraPosition : t.position, out double x, out double y, out double z);
-            Vector3 e = (moved ? third.CameraRotation : t.rotation).eulerAngles;
-            var p = new Pending { Frame = Time.frameCount, X = x, Y = y, Z = z, Yaw = e.y, Pitch = Signed(e.x), Roll = Signed(e.z), Fov = cc.cam.fieldOfView };
+            SteveView steve = Arena.Current?.SteveView;
+            bool eye = steve != null && steve.Active;
+            bool moved = !eye && third != null && third.Active;
+            Coords.ToMinecraft(eye ? steve.CameraPosition : moved ? third.CameraPosition : t.position, out double x, out double y, out double z);
+            Vector3 e = (eye ? steve.CameraRotation : moved ? third.CameraRotation : t.rotation).eulerAngles;
+            var p = new Pending
+            {
+                Frame = eye ? steve.Number : Time.frameCount, X = x, Y = y, Z = z, Yaw = e.y, Pitch = Signed(e.x), Roll = Signed(e.z), Fov = eye ? steve.Fov : cc.cam.fieldOfView, Eye = eye,
+            };
             p.Oil = this.oilThisFrame;
             p.Left = p.Oil ? 3 : 2;
             this.inFlight++;
@@ -367,7 +442,7 @@ namespace UKPassthrough
             this.inFlight--;
             if (p.Slot >= 0)
             {
-                this.shared.End(p.Slot, !p.Failed, p.Oil, p.Frame, p.X, p.Y, p.Z, p.Yaw, p.Pitch, p.Roll, p.Fov);
+                this.shared.End(p.Slot, !p.Failed, p.Oil, p.Eye, p.Frame, p.X, p.Y, p.Z, p.Yaw, p.Pitch, p.Roll, p.Fov);
             }
         }
 
@@ -387,6 +462,8 @@ namespace UKPassthrough
             public double X, Y, Z;
             public float Yaw, Pitch, Roll, Fov;
             public bool Oil;
+            /// <summary>Drawn from Minecraft's camera while Steve watches (round 36): Frame is that camera's number.</summary>
+            public bool Eye;
             public int Slot = -1;
             public int Left;
             public bool Failed;
