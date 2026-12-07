@@ -19,23 +19,10 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * The server's side of the mod's messages with each player's client (round 34, online multiplayer; {@link ModNet}). What V1 does to
- * Minecraft's world (its hits on mobs, punches, slams, explosions, parries, the Sandbox arm, its own enemies) comes from that player's
- * client and happens here for that player, and what Minecraft does to V1 (damage, healing, pushes, a mob's windup) goes back to that
- * player's client only, which passes it on to its ULTRAKILL. The host's own client goes through this too, over its local connection,
- * so a single-player world works the way a shared one does.
- * <p>
- * Messages from the client (JSON, type "t"): "state" (V1 mode, death, the player's settings the server needs), "feet" (V1's feet,
- * every tick while it drives), and V1's actions, which the client turns from ULTRAKILL's messages into these with its own settings
- * folded in (see each class here). To the client: "server" (this protocol, whether players can hurt each other here and which have
- * PvP on, how many are on), and whatever the server has for that V1. Server thread.
- */
 public final class ServerLink {
-	/** Mobs near each player that are in the air off their feet, sent when they change (Knocked.inAir, for the client's mob list). */
 	private static final Map<UUID, Set<Integer>> AIR_SENT = new HashMap<>();
 	private static boolean pvpSent;
 	private static int playersSent = -1;
@@ -44,11 +31,12 @@ public final class ServerLink {
 	private ServerLink() {
 	}
 
-	/** At load (UKPassthrough.onInitialize). */
 	public static void register() {
-		ServerPlayNetworking.registerGlobalReceiver(ModNet.ToServer.TYPE, (payload, context) -> receive(context.player(), payload.json()));
+		ServerPlayNetworking.registerGlobalReceiver(ModNet.TO_SERVER_ID, (server, player, handler, buf, responseSender) -> {
+			String json = ModNet.ToServer.fromBuf(buf).json();
+			server.execute(() -> receive(player, json));
+		});
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-			// everyone hears how many are on now (the time effects are one player's only while it's alone)
 			playersSent = -1;
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> server.execute(() -> left(handler.player)));
@@ -60,15 +48,13 @@ public final class ServerLink {
 		ServerTickEvents.END_SERVER_TICK.register(ServerLink::tick);
 	}
 
-	/** Whether {@code player}'s client has the mod (it registered for the server's messages). */
 	public static boolean modded(final ServerPlayer player) {
-		return ServerPlayNetworking.canSend(player, ModNet.ToClient.TYPE);
+		return ServerPlayNetworking.canSend(player, ModNet.TO_CLIENT_ID);
 	}
 
-	/** A message for {@code player}'s client (dropped if it hasn't the mod). Server thread. */
 	public static void send(final ServerPlayer player, final JsonObject message) {
 		if (player != null && modded(player)) {
-			ServerPlayNetworking.send(player, new ModNet.ToClient(message.toString()));
+			ServerPlayNetworking.send(player, ModNet.TO_CLIENT_ID, new ModNet.ToClient(message.toString()).toBuf());
 		}
 	}
 
@@ -78,15 +64,13 @@ public final class ServerLink {
 		return m;
 	}
 
-	/** Whether players can hurt each other on this server (the pvp game rule, in the overworld's rules as Minecraft keeps them). */
 	public static boolean pvp(final MinecraftServer server) {
-		return server.overworld().getGameRules().get(GameRules.PVP);
+		return server.overworld().getGameRules().getBoolean(GameRules.RULE_PVP);
 	}
 
-	/** Whether {@code player} is the only one on its server: then V1's impact frames and game speed may change the world's time. */
 	public static boolean alone(final ServerPlayer player) {
 		List<ServerPlayer> players = player.level().getServer().getPlayerList().getPlayers();
-		return players.size() == 1 && players.getFirst() == player;
+		return players.size() == 1 && players.get(0) == player;
 	}
 
 	private static void receive(final ServerPlayer player, final String json) {
@@ -94,7 +78,7 @@ public final class ServerLink {
 		try {
 			m = JsonParser.parseString(json).getAsJsonObject();
 		} catch (RuntimeException e) {
-			UKPassthrough.LOG.warn("bad message from {}'s client: {}", player.getPlainTextName(), e.toString());
+			UKPassthrough.LOG.warn("bad message from {}'s client: {}", player.getScoreboardName(), e.toString());
 			return;
 		}
 
@@ -129,17 +113,13 @@ public final class ServerLink {
 				case "fx" -> ServerShots.onShots(player, m);
 				case "stevehurt" -> ServerHits.onSteveHurt(player, m);
 				case "steveparried" -> ServerHits.onSteveParried(player);
-				default -> UKPassthrough.LOG.debug("unhandled message {} from {}'s client", m.get("t"), player.getPlainTextName());
+				default -> UKPassthrough.LOG.debug("unhandled message {} from {}'s client", m.get("t"), player.getScoreboardName());
 			}
 		} catch (RuntimeException e) {
-			UKPassthrough.LOG.warn("bad message from {}'s client {}: {}", player.getPlainTextName(), json.length() > 200 ? json.substring(0, 200) : json, e.toString());
+			UKPassthrough.LOG.warn("bad message from {}'s client {}: {}", player.getScoreboardName(), json.length() > 200 ? json.substring(0, 200) : json, e.toString());
 		}
 	}
 
-	/**
-	 * {"t":"state","v1":driving,"dead":bool,"windup":ticks,"reach":share,"prog":bool,"pxp":P a point,"pvp":bool}: V1 mode and the player's
-	 * settings for the server.
-	 */
 	private static void state(final ServerPlayer player, final JsonObject m) {
 		V1Players.V1 v1 = V1Players.of(player);
 		boolean was = v1.driving;
@@ -148,14 +128,14 @@ public final class ServerLink {
 		boolean pvp = m.has("pvp") && m.get("pvp").getAsBoolean();
 		if (pvp != v1.pvp) {
 			v1.pvp = pvp;
-			UKPassthrough.LOG.info("{}: PvP {}", player.getPlainTextName(), pvp ? "on" : "off");
+			UKPassthrough.LOG.info("{}: PvP {}", player.getScoreboardName(), pvp ? "on" : "off");
 		}
 		if (m.has("windup")) {
-			v1.windupTicks = Math.clamp(m.get("windup").getAsInt(), 0, 40);
+			v1.windupTicks = Math.max(0, Math.min(40, m.get("windup").getAsInt()));
 		}
 
 		if (m.has("reach")) {
-			v1.reachShare = Math.clamp(m.get("reach").getAsDouble(), 0.0, 2.0);
+			v1.reachShare = Math.max(0.0, Math.min(2.0, m.get("reach").getAsDouble()));
 		}
 
 		if (!v1.driving) {
@@ -170,7 +150,7 @@ public final class ServerLink {
 		}
 
 		if (was != v1.driving) {
-			UKPassthrough.LOG.info("{}: {}", player.getPlainTextName(), v1.driving ? "V1 drives" : "plays as Steve");
+			UKPassthrough.LOG.info("{}: {}", player.getScoreboardName(), v1.driving ? "V1 drives" : "plays as Steve");
 			Puppets.modeChanged(player);
 		}
 	}
@@ -185,11 +165,9 @@ public final class ServerLink {
 		playersSent = -1;
 	}
 
-	/** Every server tick: the mobs in the air near each V1, and what everyone should know of the server. */
 	private static void tick(final MinecraftServer server) {
 		List<ServerPlayer> players = server.getPlayerList().getPlayers();
 		boolean pvp = pvp(server);
-		// the players with PvP on (round 36), by entity id: a client lists another player for its V1's weapons only if both have it on
 		JsonArray pvpOn = new JsonArray();
 		for (ServerPlayer p : players) {
 			if (V1Players.pvpOn(p)) {
@@ -247,7 +225,6 @@ public final class ServerLink {
 		return a;
 	}
 
-	/** For windups and reach (MeleeWindups, MobMixin): that player's settings, or the usual ones. */
 	public static int windupTicks(final ServerPlayer player) {
 		V1Players.V1 v1 = V1Players.find(player);
 		return v1 == null ? MeleeWindups.WINDUP_TICKS : v1.windupTicks;
@@ -255,6 +232,6 @@ public final class ServerLink {
 
 	public static double reachShare(final ServerPlayer player) {
 		V1Players.V1 v1 = V1Players.find(player);
-		return v1 == null ? MobReach.V1_SHARE : v1.reachShare;
+		return v1 == null ? MobReach.VL_SHARE : v1.reachShare;
 	}
 }
