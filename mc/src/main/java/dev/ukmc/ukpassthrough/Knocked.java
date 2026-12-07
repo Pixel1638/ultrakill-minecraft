@@ -17,9 +17,8 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ambient.Bat;
 import net.minecraft.world.entity.animal.allay.Allay;
-import net.minecraft.world.entity.animal.bee.Bee;
-import net.minecraft.world.entity.animal.happyghast.HappyGhast;
-import net.minecraft.world.entity.animal.parrot.Parrot;
+import net.minecraft.world.entity.animal.Bee;
+import net.minecraft.world.entity.animal.Parrot;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Ghast;
@@ -241,8 +240,8 @@ public final class Knocked {
 
 	/** Mobs that fly (or hover) on their own: never knocked off their feet, and not "in the air" for ULTRAKILL's rockets either. */
 	public static boolean flies(final LivingEntity mob) {
-		return mob.isNoGravity() || mob instanceof Ghast || mob instanceof HappyGhast || mob instanceof Phantom || mob instanceof Vex || mob instanceof Bat
-			|| mob instanceof Bee || mob instanceof Parrot || mob instanceof Allay || mob instanceof Blaze;
+						return mob.isNoGravity() || mob instanceof Ghast || mob instanceof Phantom || mob instanceof Vex || mob instanceof Bat
+				|| mob instanceof Bee || mob instanceof Parrot || mob instanceof Allay || mob instanceof Blaze;
 	}
 
 	private static void splat(final ServerLevel level, final LivingEntity mob, final double speed, final ServerPlayer player) {
