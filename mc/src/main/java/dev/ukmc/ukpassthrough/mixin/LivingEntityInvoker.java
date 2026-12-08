@@ -1,15 +1,10 @@
 package dev.ukmc.ukpassthrough.mixin;
 
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
-/**
- * Minecraft's own steps for the player's damage and death, for V1's (PlayerMixin, the totem): armor (which wears it, as
- * any hit does), Resistance and protection enchantments, and the totem of undying.
- */
 @Mixin(LivingEntity.class)
 public interface LivingEntityInvoker {
 	@Invoker("getDamageAfterArmorAbsorb")
@@ -21,7 +16,6 @@ public interface LivingEntityInvoker {
 	@Invoker("checkTotemDeathProtection")
 	boolean ukpassthrough$useTotem(DamageSource source);
 
-	/** What a death drops (for a player: the inventory, unless the keepInventory rule, curse of vanishing items gone first). */
 	@Invoker("dropEquipment")
-	void ukpassthrough$dropEquipment(ServerLevel level);
+	void ukpassthrough$dropEquipment();
 }
