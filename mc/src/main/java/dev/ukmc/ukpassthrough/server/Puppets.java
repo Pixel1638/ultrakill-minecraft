@@ -11,24 +11,14 @@ import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
-/**
- * Other players' V1s (round 34, online multiplayer). Each client sends its V1's pose 20 times a second while V1 drives ({"t":"pose",
- * "a":{...}}: where V1's feet are, where it looks, what its body is doing, as its ULTRAKILL said); every tick each player with the mod
- * gets the poses of the other V1s near it ({"t":"others","o":[{"id":entity id,"name":player name,...the pose}, ...]}), which its
- * client passes to its ULTRAKILL to draw them, and draws those players' Minecraft bodies no more. An empty list once, after the last
- * one goes. Server thread.
- */
 public final class Puppets {
-	/** Other V1s this far off (blocks) are sent: about Minecraft's own range for seeing players. */
 	private static final double RANGE = 128.0;
-	/** A pose older than this (ticks) is dropped: its client stopped sending. */
 	private static final int STALE_TICKS = 20;
 
 	private record Pose(JsonObject pose, int tick) {
 	}
 
 	private static final Map<UUID, Pose> POSES = new HashMap<>();
-	/** The players who were last sent a list with someone in it. */
 	private static final Set<UUID> SENT_SOME = new HashSet<>();
 
 	private Puppets() {
@@ -75,7 +65,7 @@ public final class Puppets {
 
 				JsonObject o = pose.pose().deepCopy();
 				o.addProperty("id", other.getId());
-				o.addProperty("name", other.getPlainTextName());
+				o.addProperty("name", other.getName().getString());
 				o.addProperty("dead", V1Players.dead(other));
 				list.add(o);
 			}
