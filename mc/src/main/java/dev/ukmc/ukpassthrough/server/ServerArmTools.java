@@ -14,35 +14,20 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * ULTRAKILL's Sandbox arm (key 6) on Minecraft's blocks and mobs, on the server (round 17; round 34: the server's half of the client's
- * ArmTools, for whichever player sent it; uk/src/SandboxTools.cs on the other side):
- * <ul>
- * <li>Destroy: {"t":"erase","p":[x,y,z]} breaks the block there, as the player breaking it by hand (its sound and particles, what a bare
- * hand gets from it), unless it can't be broken (bedrock); {"t":"erase","id":mob} removes the mob with a puff, as ULTRAKILL's Destroy
- * deletes what it points at (no death, no drops).</li>
- * <li>Move: {"t":"carry","id":mob,"to":[feet]} carries the mob there, many times a second while the tool holds it; "drop":true with "v"
- * (blocks a second) lets it go, thrown with the arm's swing.</li>
- * </ul>
- * Players are never erased or carried. Server thread.
- */
 public final class ServerArmTools {
-	/** A carried mob goes this share of the way to where the tool holds it each tick, at most {@link #CARRY_SPEED} blocks a tick. */
 	private static final double CARRY_SHARE = 0.6;
 	private static final double CARRY_SPEED = 3.0;
-	/** A thrown mob flies at most this fast (blocks a tick). */
 	private static final double THROW_MAX = 3.0;
 
 	private ServerArmTools() {
 	}
 
 	static void onErase(final ServerPlayer player, final JsonObject m) {
-		ServerLevel level = player.level();
+		ServerLevel level = player.serverLevel();
 		if (m.has("id")) {
 			int id = m.get("id").getAsInt();
 			Entity e = level.getEntity(id);
 			if (e instanceof LivingEntity living && !(e instanceof Player) && living.isAlive()) {
-				// the puff a mob leaves when it dies
 				level.broadcastEntityEvent(living, (byte) 60);
 				living.discard();
 				UKPassthrough.LOG.info("V1's Sandbox arm: Destroy removed mob {} ({})", id, living.getType().toShortString());
@@ -80,22 +65,20 @@ public final class ServerArmTools {
 		if (drop) {
 			Vec3 to = thrown.length() > THROW_MAX ? thrown.normalize().scale(THROW_MAX) : thrown;
 			living.setDeltaMovement(to);
-			living.needsSync = true;
+			living.hurtMarked = true;
 			UKPassthrough.LOG.info("V1's Sandbox arm: Move let go of mob {} at {}, thrown at {} blocks a tick", id,
 				String.format(Locale.ROOT, "%.1f %.1f %.1f", living.getX(), living.getY(), living.getZ()), String.format(Locale.ROOT, "%.2f", to.length()));
 			return;
 		}
 
 		if (living instanceof Mob mob && mob.isNoAi()) {
-			// Minecraft doesn't move a mob without AI at all: put it there
 			living.setPos(target);
 		} else {
 			Vec3 d = target.subtract(living.position()).scale(CARRY_SHARE);
 			living.setDeltaMovement(d.length() > CARRY_SPEED ? d.normalize().scale(CARRY_SPEED) : d);
 		}
 
-		living.needsSync = true;
-		// carried, not falling
+		living.hurtMarked = true;
 		living.resetFallDistance();
 	}
 }
