@@ -19,7 +19,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.GameRules;
 import net.minecraft.world.phys.Vec3;
 
 public final class ServerLink {
@@ -65,7 +64,7 @@ public final class ServerLink {
 	}
 
 	public static boolean pvp(final MinecraftServer server) {
-		return server.overworld().getGameRules().getBoolean(GameRules.RULE_PVP);
+		return server.isPvpAllowed();
 	}
 
 	public static boolean alone(final ServerPlayer player) {
@@ -232,6 +231,6 @@ public final class ServerLink {
 
 	public static double reachShare(final ServerPlayer player) {
 		V1Players.V1 v1 = V1Players.find(player);
-		return v1 == null ? MobReach.VL_SHARE : v1.reachShare;
+		return v1 == null ? MobReach.V1_SHARE : v1.reachShare;
 	}
 }
