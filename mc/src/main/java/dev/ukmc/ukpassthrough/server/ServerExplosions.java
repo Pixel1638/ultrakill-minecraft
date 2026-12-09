@@ -106,11 +106,6 @@ public final class ServerExplosions {
 		}
 
 		ServerLevel level = player.serverLevel();
-		if (!level.getGameRules().getBoolean(GameRules.RULE_TNT_EXPLODES)) {
-			UKPassthrough.LOG.info("ULTRAKILL explosion: the tnt_explodes game rule is off, no blocks broken");
-			return;
-		}
-
 		Explosion.BlockInteraction destroy = level.getGameRules().getBoolean(GameRules.RULE_TNT_EXPLOSION_DROP_DECAY) ? Explosion.BlockInteraction.DESTROY_WITH_DECAY : Explosion.BlockInteraction.DESTROY;
 		for (int i = 0, n = 0; i + 4 < b.size(); i += 5, n++) {
 			Vec3 centre = new Vec3(b.get(i).getAsDouble(), b.get(i + 1).getAsDouble(), b.get(i + 2).getAsDouble());
