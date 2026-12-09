@@ -1,47 +1,40 @@
 package dev.ukmc.ukpassthrough.client;
 
-import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
-import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal;
 
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.ukmc.ukpassthrough.UKPassthrough;
 import dev.ukmc.ukpassthrough.UkEnemy;
 import dev.ukmc.ukpassthrough.client.mixin.BossHealthOverlayAccessor;
-import java.util.List;
 import java.util.Locale;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.NoopRenderer;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 
 public class UKPassthroughClient implements ClientModInitializer {
 	private static final int GREEN = 0xFF55FF55;
 	private static final int GOLD = 0xFFFFAA00;
 
 	@Override
-	@SuppressWarnings("deprecation") // EntityRendererRegistry: still Fabric API's way for an entity type of a mod's own
 	public void onInitializeClient() {
 		ModSettings.load();
 		UkLink.launch();
-		// round 34: V1's doings go to the server, and the server's answers for this V1 come back, on any world
 		ServerLink.register();
 		FrameOverlay.init();
 		SettingsScreen.register();
-		// the mod's settings (the terminal's loadout and colours too) saved as the game closes, not half a second after the last change
 		ClientLifecycleEvents.CLIENT_STOPPING.register(minecraft -> ModSettings.flush());
-		// ULTRAKILL's enemies in Minecraft's world are only there for Minecraft's mobs: ULTRAKILL's picture shows them
 		EntityRendererRegistry.register(UkEnemy.type(), NoopRenderer::new);
+
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
 			Lag.tickStart();
-			// also with the HUD hidden (F1), whose frame hook below then doesn't run
 			HitStops.frame(minecraft);
 			Launches.clientTick(minecraft);
 			UkLink.get().tick();
@@ -68,43 +61,29 @@ public class UKPassthroughClient implements ClientModInitializer {
 			DevDemo.tick(minecraft);
 			Lag.mark("demo");
 		});
-		HudElementRegistry.attachElementAfter(VanillaHudElements.MISC_OVERLAYS, Identifier.fromNamespaceAndPath(UKPassthrough.ID, "ultrakill"), FrameOverlay::extract);
-		// ULTRAKILL's HUD and crosshair replace Minecraft's while V1 plays
-		for (Identifier id : List.of(
-			VanillaHudElements.CROSSHAIR, VanillaHudElements.HOTBAR, VanillaHudElements.ARMOR_BAR, VanillaHudElements.HEALTH_BAR,
-			VanillaHudElements.FOOD_BAR, VanillaHudElements.AIR_BAR, VanillaHudElements.MOUNT_HEALTH, VanillaHudElements.INFO_BAR,
-			VanillaHudElements.EXPERIENCE_LEVEL, VanillaHudElements.HELD_ITEM_TOOLTIP
-		)) {
-			HudElementRegistry.replaceElement(id, element -> (graphics, deltaTracker) -> {
-				if (!Control.driving()) {
-					element.extractRenderState(graphics, deltaTracker);
-				}
-			});
-		}
 
-		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(UKPassthrough.ID, "status"), (graphics, deltaTracker) -> {
+		HudRenderCallback.EVENT.register((graphics, partialTick) -> {
+			FrameOverlay.render(graphics, partialTick);
 			UkLink link = UkLink.get();
 			Minecraft minecraft = Minecraft.getInstance();
 			Launches.frame();
 			HitStops.frame(minecraft);
 			Lag.frame();
-			DevDemo.frame(minecraft, deltaTracker.getGameTimeDeltaPartialTick(true));
+			DevDemo.frame(minecraft, partialTick);
 			if (!ModSettings.get().statusLine) {
-				// the settings hide the line (round 25); the frame hooks above still run
 				return;
 			}
 
 			String mode = !Control.v1Mode() ? " · Steve (F7: V1)" : Control.driving() ? " · V1 (F7: Steve)" : " · V1 coming…";
-			// round 34: on a shared world, how many are on it, and a server V1 can't reach
 			int players = ServerLink.players();
 			String server = (minecraft.getConnection() != null && players > 1 ? " · " + players + " players" : "") + ServerLink.status();
 			String text = link.connected()
 				? String.format(Locale.ROOT, "ULTRAKILL: connected · %.1f ms", Math.max(0.0, link.rttMillis())) + mode + server
 				: "ULTRAKILL: waiting (127.0.0.1:" + link.getPort() + ")";
-			// below the boss bars (the Ender Dragon's): they're 19 pixels apart from 12 down, each with its name above it
-			int bosses = ((BossHealthOverlayAccessor) minecraft.gui.hud.getBossOverlay()).ukpassthrough$events().size();
-			graphics.text(minecraft.font, text, 4, 4 + 19 * bosses, link.connected() ? GREEN : GOLD, true);
+			int bosses = ((BossHealthOverlayAccessor) minecraft.gui.getBossOverlay()).ukpassthrough$events().size();
+			graphics.drawString(minecraft.font, text, 4, 4 + 19 * bosses, link.connected() ? GREEN : GOLD, true);
 		});
+
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
 			literal("uk")
 				.executes(c -> {
