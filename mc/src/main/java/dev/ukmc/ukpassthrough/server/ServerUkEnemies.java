@@ -274,7 +274,7 @@ ServerPlayer owner = server.getPlayerList().getPlayer(owned.getKey());
 if (owner == null) {
 continue;
 }
-Set watched = new java.util.HashSet<>();
+Set<Integer> watched = new java.util.HashSet<>();
 for (Iterator<Map.Entry<Integer, UkEnemy>> i = owned.getValue().entrySet().iterator(); i.hasNext();) {
 Map.Entry<Integer, UkEnemy> entry = i.next();
 UkEnemy enemy = entry.getValue();
@@ -296,7 +296,7 @@ i.remove();
 watched.add(entry.getKey());
 }
 }
-Set sent = WATCHED_SENT.get(owner.getUUID());
+Set<Integer> sent = WATCHED_SENT.get(owner.getUUID());
 if (!watched.equals(sent == null ? Set.of() : sent) || (!watched.isEmpty() && tick - WATCHED_AT.getOrDefault(owner.getUUID(), 0) >= WATCH_AGAIN)) {
 WATCHED_SENT.put(owner.getUUID(), watched);
 WATCHED_AT.put(owner.getUUID(), tick);
