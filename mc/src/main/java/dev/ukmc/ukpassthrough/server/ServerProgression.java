@@ -23,29 +23,17 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
 
-/**
- * Progression Mode's progress, kept by the world on the server (round 28; round 34: per player, so everyone on a shared world has their
- * own). Each player's P and the weapons they bought are in the world's folder: the host's (or a single player's) in
- * {@code ukpassthrough_progression.json} as before round 34, everyone else's in {@code ukpassthrough_progression/<their id>.json}. The
- * first time the mode is on for a player in a world it starts there from nothing. The client says whether the mode is on (its "state":
- * "prog", "pxp"); while it is, experience orbs' points (after Mending) become P instead of experience ({@link #take}), each sale at
- * ULTRAKILL's terminal comes as {"t":"spend","cost":P,"gear":name,"seq":n}, and the progress goes back to the client as
- * {"t":"progress","p":P,"gear":[...],"gain":P just gained,"ack":the last sale's seq}. Server thread.
- */
 public final class ServerProgression {
 	private static final String FILE = "ukpassthrough_progression.json";
 	private static final String FOLDER = "ukpassthrough_progression";
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-	/** Saved this long after the last change (ticks; experience comes in many small orbs). */
 	private static final int SAVE_AFTER_TICKS = 20;
 
-	/** One player's progress in this world: its P and the weapons bought (ULTRAKILL's gear names, "rev0" to "rock2"), as saved. */
 	static final class State {
 		long p;
 		List<String> gear = new ArrayList<>();
 	}
 
-	/** A player's progress while it's in use, and what's waiting to be saved and sent. */
 	private static final class Open {
 		State state;
 		boolean dirty;
@@ -62,7 +50,6 @@ public final class ServerProgression {
 
 	public static void register() {
 		ServerTickEvents.END_SERVER_TICK.register(ServerProgression::tick);
-		// Save and Quit, or the server stopping: saved now (round 29b, the user's "make sure progression mode data saves in the world")
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 				save(player);
@@ -72,7 +59,6 @@ public final class ServerProgression {
 		});
 	}
 
-	/** The player's client turned the mode on or off. */
 	static void modeChanged(final ServerPlayer player, final boolean on) {
 		if (!on) {
 			save(player);
@@ -83,19 +69,17 @@ public final class ServerProgression {
 		Open open = new Open();
 		open.state = load(file(player));
 		if (open.state == null) {
-			// the first time in this world: no guns, no P
 			open.state = new State();
 			open.dirty = true;
-			UKPassthrough.LOG.info("progression: started in this world for {} (no guns, 0 P)", player.getPlainTextName());
+			UKPassthrough.LOG.info("progression: started in this world for {} (no guns, 0 P)", player.getName().getString());
 		} else {
-			UKPassthrough.LOG.info("progression: {}'s progress in this world loaded ({} P, bought {})", player.getPlainTextName(), open.state.p, open.state.gear);
+			UKPassthrough.LOG.info("progression: {}'s progress in this world loaded ({} P, bought {})", player.getName().getString(), open.state.p, open.state.gear);
 		}
 
 		open.sendPending = true;
 		OPEN.put(player.getUUID(), open);
 	}
 
-	/** PlayerMixin: an orb's points (after Mending), taken as P while the mode is on for {@code player} (true: the player doesn't get them). */
 	public static boolean take(final ServerPlayer player, final int points) {
 		V1Players.V1 v1 = V1Players.find(player);
 		Open open = OPEN.get(player.getUUID());
@@ -125,10 +109,9 @@ public final class ServerProgression {
 
 		open.ack = m.has("seq") ? m.get("seq").getAsInt() : open.ack;
 		changed(player, open);
-		UKPassthrough.LOG.info("progression: {} bought {} at ULTRAKILL's terminal for {} P", player.getPlainTextName(), gear, cost);
+		UKPassthrough.LOG.info("progression: {} bought {} at ULTRAKILL's terminal for {} P", player.getName().getString(), gear, cost);
 	}
 
-	/** Development (the dev demo): the player's progress in this world forgotten, its file deleted, so the mode starts here anew. */
 	static void forget(final ServerPlayer player) {
 		Path path = file(player);
 		try {
@@ -150,7 +133,6 @@ public final class ServerProgression {
 		open.sendPending = true;
 	}
 
-	/** Every server tick: progress sent when it changed (once a tick at most), saved once it settles. */
 	private static void tick(final MinecraftServer server) {
 		if (OPEN.isEmpty()) {
 			return;
@@ -183,13 +165,11 @@ public final class ServerProgression {
 		}
 	}
 
-	/** The player left: its progress saved and let go. */
 	static void left(final ServerPlayer player) {
 		save(player);
 		OPEN.remove(player.getUUID());
 	}
 
-	/** The player's progress to its file if it changed. */
 	private static void save(final ServerPlayer player) {
 		Open open = OPEN.get(player.getUUID());
 		if (open == null || !open.dirty) {
@@ -211,11 +191,10 @@ public final class ServerProgression {
 		}
 	}
 
-	/** The host of its own world (or the one player in single-player) keeps the file from before round 34; everyone else one of their own. */
 	private static Path file(final ServerPlayer player) {
 		MinecraftServer server = player.level().getServer();
 		Path root = server.getWorldPath(LevelResource.ROOT);
-		return !server.isDedicatedServer() && server.isSingleplayerOwner(player.nameAndId()) ? root.resolve(FILE) : root.resolve(FOLDER).resolve(player.getUUID() + ".json");
+		return !server.isDedicatedServer() && server.isSingleplayerOwner(player.getGameProfile()) ? root.resolve(FILE) : root.resolve(FOLDER).resolve(player.getUUID() + ".json");
 	}
 
 	private static State load(final Path path) {
