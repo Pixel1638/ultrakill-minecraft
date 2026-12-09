@@ -16,39 +16,18 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameRules;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * V1's deaths and comebacks on the server (round 34: the server's half of the client's Respawn and PlayerRules.onTotem, for whichever
- * player sent them). Steve never dies himself: V1 takes his damage.
- * <ul>
- * <li>{@code {"t":"died"}}: V1 died in ULTRAKILL (round 29, the user's request: "When v1 dies, you should drop all of your minecraft items like
- * in minecraft"). The player's items drop where it fell, as Minecraft drops them when a player dies: unless the keepInventory game rule
- * is on, curse of vanishing items vanish and the rest scatter on the ground. Experience is kept (the user's choice). With others on the
- * server, everyone reads how it died, as Minecraft says a player's death (round 34).</li>
- * <li>{@code {"t":"respawn"}}: V1 came back: the player goes where Minecraft itself would respawn it, its bed or respawn anchor if it has one (an
- * anchor uses a charge, as on a real respawn), otherwise the world spawn, in whatever dimension that is. The answer
- * ({@code {"t":"respawned","p":[x, y, z],"r":[yaw, pitch]}}) is where ULTRAKILL puts V1, once the ground there has arrived.</li>
- * <li>{@code {"t":"totem"}}: V1 would have died with a totem in the player's hand. Minecraft uses the totem as for a death (the item goes, the
- * totem's animation and sound, Regeneration II, Absorption II and Fire Resistance).</li>
- * <li>The void (round 33): a player in the void under the world while V1 drives dies there as Steve would ({@code {"t":"void"}} to its client,
- * at most once a second).</li>
- * </ul>
- * Server thread.
- */
 public final class ServerRespawn {
     private ServerRespawn() {
     }
 
     static void onTotem(final ServerPlayer player) {
         boolean used = ((LivingEntityInvoker) player).ukpassthrough$useTotem(player.damageSources().generic());
-        UKPassthrough.LOG.info("{}'s V1's totem of undying: {}", player.getPlainTextName(), used ? "used" : "none in the player's hands any more");
+        UKPassthrough.LOG.info("{}'s V1's totem of undying: {}", player.getName().getString(), used ? "used" : "none in the player's hands any more");
     }
 
     static void onDied(final ServerPlayer player) {
-        // until V1 comes back, the player (standing where it fell) picks none of it up again: the client's "state" says so too, this is
-        // for the moment between
         V1Players.of(player).dead = true;
         ServerLevel level = player.serverLevel();
         if (level.getGameRules().getBoolean(GameRules.RULE_SHOWDEATHMESSAGES) && level.getServer().getPlayerList().getPlayers().size() > 1) {
@@ -59,7 +38,7 @@ public final class ServerRespawn {
             return;
         }
         if (level.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)) {
-            UKPassthrough.LOG.info("V1 died: the keepInventory rule is on, {} keeps the items", player.getPlainTextName());
+            UKPassthrough.LOG.info("V1 died: the keepInventory rule is on, {} keeps the items", player.getName().getString());
             return;
         }
         int stacks = 0;
@@ -68,7 +47,7 @@ public final class ServerRespawn {
             stacks += inventory.getItem(i).isEmpty() ? 0 : 1;
         }
         ((LivingEntityInvoker) player).ukpassthrough$dropEquipment();
-        UKPassthrough.LOG.info(String.format(Locale.ROOT, "%s's V1 died: %d stacks dropped at %.1f %.1f %.1f in %s", player.getPlainTextName(), stacks, player.getX(), player.getY(),
+        UKPassthrough.LOG.info(String.format(Locale.ROOT, "%s's V1 died: %d stacks dropped at %.1f %.1f %.1f in %s", player.getName().getString(), stacks, player.getX(), player.getY(),
             player.getZ(), level.dimension().location()));
     }
 
@@ -103,7 +82,7 @@ public final class ServerRespawn {
         player.teleportTo(targetLevel, dest.x, dest.y, dest.z, yaw, 0.0F);
         player.resetFallDistance();
         player.clearFire();
-        UKPassthrough.LOG.info(String.format(Locale.ROOT, "%s's V1 respawns at %.1f %.1f %.1f in %s", player.getPlainTextName(), player.getX(), player.getY(), player.getZ(),
+        UKPassthrough.LOG.info(String.format(Locale.ROOT, "%s's V1 respawns at %.1f %.1f %.1f in %s", player.getName().getString(), player.getX(), player.getY(), player.getZ(),
             player.serverLevel().dimension().location()));
         JsonObject answer = ServerLink.type("respawned");
         JsonArray p = new JsonArray();
@@ -118,7 +97,6 @@ public final class ServerRespawn {
         ServerLink.send(player, answer);
     }
 
-    /** PlayerMixin: the void's damage on a player V1 drives. Its client says "void" to ULTRAKILL, once a second at most. */
     public static void fellOutOfWorld(final ServerPlayer player, final DamageSource source) {
         V1Players.V1 v1 = V1Players.of(player);
         int now = player.serverLevel().getServer().getTickCount();
@@ -128,6 +106,6 @@ public final class ServerRespawn {
         v1.lastVoidTick = now;
         player.getCombatTracker().recordDamage(source, 1000.0F);
         ServerLink.send(player, ServerLink.type("void"));
-        UKPassthrough.LOG.info("{} fell out of the world: V1 dies, as Steve would", player.getPlainTextName());
+        UKPassthrough.LOG.info("{} fell out of the world: V1 dies, as Steve would", player.getName().getString());
     }
 }
