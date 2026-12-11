@@ -96,8 +96,8 @@ final class BalanceScreen extends OptionsSubScreen {
 			}
 
 			BalanceScreen next = new BalanceScreen(this.lastScreen);
-			next.startScroll = scroll;
-			this.minecraft.gui.setScreen(next);
+			this.minecraft.setScreen(new ConfirmScreen(yes -> {
+		    this.minecraft.setScreen(next);
 		}, Component.translatable(KEY + "reset.question"), Component.translatable(KEY + "reset.detail")));
 	}
 
