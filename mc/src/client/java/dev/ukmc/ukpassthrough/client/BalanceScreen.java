@@ -73,7 +73,10 @@ final class BalanceScreen extends OptionsSubScreen {
 
 	@Override
 	public void render(final GuiGraphics graphics, final int mouseX, final int mouseY, final float partialTick) {
-		this.basicListRender(graphics, this.list, mouseX, mouseY, partialTick);
+		this.renderBackground(graphics);
+		this.list.render(graphics, mouseX, mouseY, partialTick);
+		graphics.drawCenteredString(this.font, this.title, this.width / 2, 12, 0xFFFFFF);
+		super.render(graphics, mouseX, mouseY, partialTick);
 	}
 
 	@Override
@@ -90,16 +93,16 @@ final class BalanceScreen extends OptionsSubScreen {
 
 	private void confirmReset() {
 		double scroll = this.list == null ? 0.0 : this.list.getScrollAmount();
-		this.minecraft.gui.setScreen(new ConfirmScreen(yes -> {
+		this.minecraft.setScreen(new ConfirmScreen(yes -> {
 			if (yes) {
-				}private void confirmReset() {
-    this.minecraft.setScreen(new ConfirmScreen(yes -> {
-        if (yes) {
-            ModSettings.reset();
-        }
-        this.minecraft.setScreen(new SettingsScreen(this.lastScreen));
-    }, Component.translatable(KEY + "reset.question"), Component.translatable(KEY + "reset.detail")));
-}
+				ModSettings.resetBalance();
+			}
+
+			BalanceScreen next = new BalanceScreen(this.lastScreen);
+			next.startScroll = scroll;
+			this.minecraft.setScreen(next);
+		}, Component.translatable(KEY + "reset.question"), Component.translatable(KEY + "reset.detail")));
+	}
 
 	private static OptionInstance<Integer> slider(final String key, final int min, final int max, final int value, final IntFunction<String> label, final IntConsumer set) {
 		return SettingsScreen.slider("balance." + key, min, max, value, label, set);
