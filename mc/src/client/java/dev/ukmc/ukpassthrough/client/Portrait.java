@@ -154,11 +154,16 @@ public final class Portrait {
 		}
 
 		long row = w * 4L;
-		MemorySegment from = m.asSlice(OFFSET + 256L + slot * BYTES, row * h);
-		MemorySegment to = MemorySegment.ofAddress(texture.getPixels().getPointer()).reinterpret(row * h);
-		for (int y = 0; y < h; y++) {
-			MemorySegment.copy(from, (bottomUp ? h - 1 - y : y) * row, to, y * row, row);
+		NativeImage dst = texture.getPixels();
+if (dst != null) {
+	for (int y = 0; y < h; y++) {
+		long srcRow = OFFSET + 256L + slot * BYTES + (bottomUp ? h - 1 - y : y) * row;
+		for (int x = 0; x < w; x++) {
+			dst.setPixelRGBA(x, y, m.get(ValueLayout.JAVA_INT_UNALIGNED, srcRow + x * 4L));
 		}
+	}
+}
+
 
 		VarHandle.acquireFence();
 		if (m.get(ValueLayout.JAVA_LONG_UNALIGNED, header) != seq) {
