@@ -8,6 +8,8 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.ukmc.ukpassthrough.UKPassthrough;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -15,7 +17,6 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
-import org.lwjgl.system.MemoryUtil;
 
 public final class FrameOverlay {
 	private static final String NAME = "Local\\UKPassthroughFrame" + (Integer.getInteger("ukpassthrough.port", 25600) == 25600 ? "" : "-" + Integer.getInteger("ukpassthrough.port", 25600));
@@ -213,16 +214,16 @@ public final class FrameOverlay {
 	}
 
 	private static void update() {
-		ByteBuffer m = memory();
-		if (m == null || m.getInt(0) != MAGIC) {
+		MemorySegment m = memory();
+		if (m == null || m.get(ValueLayout.JAVA_INT_UNALIGNED, 0L) != MAGIC) {
 			showing = false;
 			return;
 		}
 
-		if (m.getInt(4) != VERSION || m.getLong(12) != SLOT_BYTES) {
+		if (m.get(ValueLayout.JAVA_INT_UNALIGNED, 4L) != VERSION || m.get(ValueLayout.JAVA_LONG_UNALIGNED, 12L) != SLOT_BYTES) {
 			if (!wrongVersion) {
 				wrongVersion = true;
-				UKPassthrough.LOG.error("ULTRAKILL's picture comes in layout version {}, this mod reads {}: install both halves from the same build", m.getInt(4), VERSION);
+				UKPassthrough.LOG.error("ULTRAKILL's picture comes in layout version {}, this mod reads {}: install both halves from the same build", m.get(ValueLayout.JAVA_INT_UNALIGNED, 4L), VERSION);
 				UkLink.chat("§cULTRAKILL's plugin and this mod are from different builds: install both again");
 			}
 
@@ -230,35 +231,35 @@ public final class FrameOverlay {
 			return;
 		}
 
-		long published = m.getLong(24);
+		long published = m.get(ValueLayout.JAVA_LONG_UNALIGNED, 24L);
 		if (published == lastPublished) {
 			return;
 		}
 
-		int slot = m.getInt(16);
+		int slot = m.get(ValueLayout.JAVA_INT_UNALIGNED, 16L);
 		if (slot < 0 || slot >= SLOTS) {
 			lastPublished = published;
 			showing = false;
 			return;
 		}
 
-		int header = 64 + 64 * slot;
-		long seq = m.getLong(header);
+		long header = 64L + 64L * slot;
+		long seq = m.get(ValueLayout.JAVA_LONG_UNALIGNED, header);
 		if ((seq & 1L) != 0L) {
 			return;
 		}
 
-		int w = m.getInt(header + 8);
-		int h = m.getInt(header + 12);
-		int frame = m.getInt(header + 16);
-		int flags = m.getInt(header + 20);
-		double px = m.getDouble(header + 24);
-		double py = m.getDouble(header + 32);
-		double pz = m.getDouble(header + 40);
-		float pyaw = m.getFloat(header + 48);
-		float ppitch = m.getFloat(header + 52);
-		float proll = m.getFloat(header + 56);
-		float pfov = m.getFloat(header + 60);
+		int w = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 8L);
+		int h = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 12L);
+		int frame = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 16L);
+		int flags = m.get(ValueLayout.JAVA_INT_UNALIGNED, header + 20L);
+		double px = m.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, header + 24L);
+		double py = m.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, header + 32L);
+		double pz = m.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, header + 40L);
+		float pyaw = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 48L);
+		float ppitch = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 52L);
+		float proll = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 56L);
+		float pfov = m.get(ValueLayout.JAVA_FLOAT_UNALIGNED, header + 60L);
 		boolean bottomUp = (flags & 1) != 0;
 		if (w <= 0 || h <= 0 || (long) w * h * 4L > STAIN_OFFSET || (flags & 2) == 0) {
 			return;
@@ -269,32 +270,26 @@ public final class FrameOverlay {
 		}
 
 		long start = System.nanoTime();
-		int row = w * 4;
-		long base = HEADER_BYTES + slot * SLOT_BYTES;
-		boolean hasOil = (flags & 4) != 0;
-		int ow = oilSize(w);
-		int oh = oilSize(h);
-
-		NativeImage img = texture.getPixels();
-		if (img != null) {
-			long srcAddr = MemoryUtil.memAddress(m) + base;
-			copyRowsToNative(srcAddr, img, row, h, bottomUp);
-		}
-
-		long stainAddr = MemoryUtil.memAddress(m) + base + STAIN_OFFSET;
-		NativeImage stainImg = stainTexture.getPixels();
-		if (stainImg != null) {
-			copyStainToNative(stainAddr, stainImg, w, h, bottomUp);
-		}
-
-		if (hasOil) {
-long oilAddr = MemoryUtil.memAddress(m) + base + OIL_OFFSET;
+int row = w * 4;
+long base = HEADER_BYTES + slot * SLOT_BYTES;
+boolean hasOil = (flags & 4) != 0;
+int ow = oilSize(w);
+int oh = oilSize(h);
+NativeImage img = texture.getPixels();
+if (img != null) {
+copyRowsToNative(m, base, img, row, h, bottomUp);
+}
+NativeImage stainImg = stainTexture.getPixels();
+if (stainImg != null) {
+copyStainToNative(m, base + STAIN_OFFSET, stainImg, w, h, bottomUp);
+}
+if (hasOil) {
 NativeImage oilImg = oilTexture.getPixels();
 if (oilImg != null) {
-copyRowsToNative(oilAddr, oilImg, ow * 4, oh, bottomUp);
+copyRowsToNative(m, base + OIL_OFFSET, oilImg, ow * 4, oh, bottomUp);
 }
 }
-if (m.getLong(header) != seq) {
+if (m.get(ValueLayout.JAVA_LONG_UNALIGNED, header) != seq) {
 return;
 }
 texture.upload();
@@ -318,22 +313,22 @@ shownFov = pfov;
 copies++;
 copyNanos += System.nanoTime() - start;
 }
-private static void copyRowsToNative(final long srcBase, final NativeImage dst, final int rowBytes, final int rows, final boolean flip) {
+private static void copyRowsToNative(final MemorySegment m, final long srcBase, final NativeImage dst, final int rowBytes, final int rows, final boolean flip) {
 for (int y = 0; y < rows; y++) {
 int srcY = flip ? (rows - 1 - y) : y;
 long srcRow = srcBase + (long) srcY * rowBytes;
 for (int x = 0; x < rowBytes / 4; x++) {
-int abgr = MemoryUtil.memGetInt(srcRow + x * 4L);
+int abgr = m.get(ValueLayout.JAVA_INT_UNALIGNED, srcRow + x * 4L);
 dst.setPixelRGBA(x, y, abgr);
 }
 }
 }
-private static void copyStainToNative(final long srcBase, final NativeImage dst, final int w, final int h, final boolean flip) {
+private static void copyStainToNative(final MemorySegment m, final long srcBase, final NativeImage dst, final int w, final int h, final boolean flip) {
 for (int y = 0; y < h; y++) {
 int srcY = flip ? (h - 1 - y) : y;
 long srcRow = srcBase + (long) srcY * w;
 for (int x = 0; x < w; x++) {
-int s = MemoryUtil.memGetByte(srcRow + x) & 0xFF;
+int s = m.get(ValueLayout.JAVA_BYTE, srcRow + x) & 0xFF;
 int v = 255 - s;
 int rgba = (0xFF << 24) | (v << 16) | (v << 8) | 255;
 dst.setPixelRGBA(x, y, rgba);
@@ -370,7 +365,7 @@ return s;
 static int shownFrame() {
 return showing() ? shownFrame : -1;
 }
-static ByteBuffer memory() {
+static MemorySegment memory() {
 if (memory == null && !failed) {
 try {
 memory = SharedMemory.open(NAME, PORTRAIT_OFFSET + Portrait.REGION_BYTES);
@@ -380,6 +375,6 @@ UKPassthrough.LOG.error("no shared memory for ULTRAKILL's picture", e);
 UkLink.chat("§cULTRAKILL's picture can't reach Minecraft (shared memory failed, see the log)");
 }
 }
-return memory == null ? null : memory.buffer;
+return memory == null ? null : memory.segment();
 }
 }
