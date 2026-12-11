@@ -375,6 +375,6 @@ UKPassthrough.LOG.error("no shared memory for ULTRAKILL's picture", e);
 UkLink.chat("§cULTRAKILL's picture can't reach Minecraft (shared memory failed, see the log)");
 }
 }
-return memory == null ? null : memory.segment();
+return memory == null ? null : memory.segment;
 }
 }
