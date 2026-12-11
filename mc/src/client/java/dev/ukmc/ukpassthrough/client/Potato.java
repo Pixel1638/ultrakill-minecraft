@@ -85,7 +85,7 @@ final class Potato {
 		OptionInstance<T> option = o.option().apply(options);
 		T now = option.get();
 		T wanted = (level == SUPER ? o.full() : o.light()).apply(now);
-		Optional<T> valid = option.values().validateValue(wanted);
+		T valid = wanted; if (Objects.equals(valid, now)) return 0; option.set(valid);
 		if (valid.isEmpty() || Objects.equals(valid.get(), now)) {
 			return 0;
 		}
