@@ -3,23 +3,19 @@ package dev.ukmc.ukpassthrough.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
-import dev.ukmc.ukpassthrough.client.mixin.ItemStackRenderStateAccessor;
-import dev.ukmc.ukpassthrough.client.mixin.LayerRenderStateAccessor;
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ukmc.ukpassthrough.client.mixin.SpriteContentsAccessor;
-import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.geom.builders.UVPair;
-import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.ItemTransform;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.client.resources.model.geometry.BakedQuad;
-import net.minecraft.client.resources.model.geometry.ItemQuads;
-import net.minecraft.client.resources.model.sprite.Material;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -27,72 +23,70 @@ import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-/**
- * The look of a block V1 holds, for ULTRAKILL to draw in its hand (round 14): the item model's own quads, as Minecraft draws
- * the item, and the textures they use. In the "held" message as
- * {"m":{"tex":[{"w":16,"h":16,"px":base64 RGBA, rows top first}, ...],"q":[[tex, face, tint, x,y,z,u,v (four times)], ...]}}:
- * positions in the model's space (a full block is 0 to 1 on each axis, Minecraft's x east, y up, z south), u and v within the
- * texture (0 to 1, v down), face the quad's direction (Direction's ordinal), tint the ARGB colour Minecraft multiplies it by
- * (grass and leaves' green; -1 for none). Only the first frame of an animated texture. A model drawn by code instead of quads
- * (chests, beds, banners, shulker boxes) comes as a cube with its particle texture. Client thread.
- */
 final class HeldModel {
 	private HeldModel() {
 	}
 
-	/** {@code stack}'s model, resolved as for an item in V1's hand. */
-	static ItemStackRenderState resolve(final Minecraft minecraft, final ItemStack stack) {
-		ItemStackRenderState state = new ItemStackRenderState();
-		minecraft.getItemModelResolver().updateForLiving(state, stack, ItemDisplayContext.FIRST_PERSON_LEFT_HAND, minecraft.player);
-		return state;
+	static BakedModel resolve(final Minecraft minecraft, final ItemStack stack) {
+		return minecraft.getItemRenderer().getModel(stack, minecraft.level, minecraft.player, 0);
 	}
 
-	/** Drawn as a block in the inventory (lit as a block, in 3D), which is what V1 holds as ULTRAKILL holds a skull. */
-	static boolean isBlock(final ItemStackRenderState state) {
-		return !state.isEmpty() && state.usesBlockLight();
+	static boolean isBlock(final BakedModel model) {
+		return model != null && !model.isCustomRenderer() && model.isGui3d();
 	}
 
-	static JsonObject write(final ItemStackRenderState state) {
+	static JsonObject write(final BakedModel model, final ItemStack stack) {
 		List<TextureAtlasSprite> sprites = new ArrayList<>();
 		Map<TextureAtlasSprite, Integer> index = new IdentityHashMap<>();
 		JsonArray quads = new JsonArray();
-		ItemStackRenderStateAccessor layers = (ItemStackRenderStateAccessor) state;
-		for (int l = 0; l < layers.ukpassthrough$activeLayerCount(); l++) {
-			ItemStackRenderState.LayerRenderState layer = layers.ukpassthrough$layers()[l];
-			ItemQuads q = ((LayerRenderStateAccessor) layer).ukpassthrough$quads();
-			if (q == null) {
-				continue;
+		RandomSource random = RandomSource.create(42L);
+
+		PoseStack poseStack = new PoseStack();
+		ItemTransform transform = model.getTransforms().getTransform(ItemDisplayContext.FIRST_PERSON_LEFT_HAND);
+		transform.apply(true, poseStack);
+		Matrix4f matrix = poseStack.last().pose();
+
+		List<BakedQuad> allQuads = new ArrayList<>();
+		for (Direction dir : Direction.values()) {
+			random.setSeed(42L);
+			allQuads.addAll(model.getQuads(null, dir, random));
+		}
+		random.setSeed(42L);
+		allQuads.addAll(model.getQuads(null, null, random));
+
+		for (BakedQuad quad : allQuads) {
+			TextureAtlasSprite sprite = quad.getSprite();
+			int tex = index.computeIfAbsent(sprite, s -> {
+				sprites.add(s);
+				return sprites.size() - 1;
+			});
+			int tint = quad.isTinted() ? Minecraft.getInstance().getItemColors().getColor(stack, quad.getTintIndex()) : -1;
+			JsonArray a = new JsonArray();
+			a.add(tex);
+			a.add(quad.getDirection().ordinal());
+			a.add(tint);
+
+			int[] verts = quad.getVertices();
+			int step = verts.length / 4;
+			Vector3f p = new Vector3f();
+			for (int v = 0; v < 4; v++) {
+				int off = v * step;
+				float vx = Float.intBitsToFloat(verts[off]);
+				float vy = Float.intBitsToFloat(verts[off + 1]);
+				float vz = Float.intBitsToFloat(verts[off + 2]);
+				float vu = Float.intBitsToFloat(verts[off + 4]);
+				float vv = Float.intBitsToFloat(verts[off + 5]);
+				matrix.transformPosition(p.set(vx, vy, vz));
+				addVertex(a, p.x, p.y, p.z, local(vu, sprite.getU0(), sprite.getU1()), local(vv, sprite.getV0(), sprite.getV1()));
 			}
 
-			Matrix4f transform = ((LayerRenderStateAccessor) layer).ukpassthrough$localTransform();
-			IntList tints = layer.tintLayers();
-			for (BakedQuad quad : q.all()) {
-				TextureAtlasSprite sprite = quad.materialInfo().sprite();
-				int tex = index.computeIfAbsent(sprite, s -> {
-					sprites.add(s);
-					return sprites.size() - 1;
-				});
-				int tintIndex = quad.materialInfo().tintIndex();
-				int tint = tintIndex >= 0 && tintIndex < tints.size() ? tints.getInt(tintIndex) : -1;
-				JsonArray a = new JsonArray();
-				a.add(tex);
-				a.add(quad.direction().ordinal());
-				a.add(tint);
-				Vector3f p = new Vector3f();
-				for (int v = 0; v < 4; v++) {
-					transform.transformPosition(quad.position(v), p);
-					long uv = quad.packedUV(v);
-					addVertex(a, p.x, p.y, p.z, local(UVPair.unpackU(uv), sprite.getU0(), sprite.getU1()), local(UVPair.unpackV(uv), sprite.getV0(), sprite.getV1()));
-				}
-
-				quads.add(a);
-			}
+			quads.add(a);
 		}
 
 		if (quads.isEmpty()) {
-			Material.Baked particle = state.pickParticleMaterial(RandomSource.create(0L));
+			TextureAtlasSprite particle = model.getParticleIcon();
 			if (particle != null) {
-				sprites.add(particle.sprite());
+				sprites.add(particle);
 				cube(quads);
 			}
 		}
@@ -118,7 +112,6 @@ final class HeldModel {
 		}
 	}
 
-	/** A full block's six faces, all with the first texture, each seen from outside going round the way Minecraft's quads do. */
 	private static void cube(final JsonArray quads) {
 		float[][][] faces = {
 			{{0, 0, 1}, {0, 0, 0}, {1, 0, 0}, {1, 0, 1}},
@@ -143,7 +136,6 @@ final class HeldModel {
 		}
 	}
 
-	/** The texture's first frame as RGBA bytes, top row first. */
 	private static JsonObject texture(final SpriteContents contents) {
 		NativeImage image = ((SpriteContentsAccessor) contents).ukpassthrough$originalImage();
 		int w = Math.min(contents.width(), image.getWidth());
@@ -151,12 +143,12 @@ final class HeldModel {
 		byte[] px = new byte[w * h * 4];
 		for (int y = 0; y < h; y++) {
 			for (int x = 0; x < w; x++) {
-				int argb = image.getPixel(x, y);
+				int argb = image.getPixelRGBA(x, y);
 				int i = (y * w + x) * 4;
-				px[i] = (byte) (argb >> 16);
-				px[i + 1] = (byte) (argb >> 8);
-				px[i + 2] = (byte) argb;
-				px[i + 3] = (byte) (argb >>> 24);
+				px[i] = (byte) (argb & 0xFF);
+				px[i + 1] = (byte) ((argb >> 8) & 0xFF);
+				px[i + 2] = (byte) ((argb >> 16) & 0xFF);
+				px[i + 3] = (byte) ((argb >>> 24) & 0xFF);
 			}
 		}
 
