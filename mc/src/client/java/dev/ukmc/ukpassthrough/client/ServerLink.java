@@ -10,45 +10,35 @@ import java.util.HashSet;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 
-/**
- * The client's side of the mod's messages with the server (round 34, online multiplayer; {@link ModNet}). What ULTRAKILL says V1 did to
- * Minecraft's world (hits, punches, slams, explosions, parries, the Sandbox arm, its own enemies) goes to the server through here, with
- * this player's settings folded in, and the server's answers for this player's V1 (damage, healing, pushes, windups, hit results) come
- * back here and go on to ULTRAKILL. The same on the player's own world (its integrated server, over the local connection) as on someone
- * else's: Open to LAN, Essential, e4mc or a dedicated server.
- * <p>
- * Every tick it also says what the server needs to know of this V1 ({"t":"state"} when it changes and every 2 s, {"t":"feet"} while V1
- * drives). A server without the mod answers nothing: then V1 still moves here, but nothing it does reaches the world, and the status
- * line says so ({@link #status}).
- */
 public final class ServerLink {
-	/** "state" again at least this often (ticks), in case the server missed it (it restarted, the player changed worlds). */
 	private static final int STATE_EVERY = 40;
-	/** At most this many characters of shots in one message to the server (its limit is 30,000 for the whole message). */
 	private static final int SHOTS_PART = 25_000;
+	private static final ResourceLocation TO_SERVER_ID = new ResourceLocation(UKPassthrough.ID, "to_server");
+	private static final ResourceLocation TO_CLIENT_ID = new ResourceLocation(UKPassthrough.ID, "to_client");
 
-	/** The server's protocol, once it said hello on this connection (0: not yet, or a server without the mod). */
 	private static volatile int serverProtocol;
-	/** Players may hurt each other on this server (its pvp rule), and how many are on it. */
 	private static volatile boolean pvp;
 	private static volatile int players = 1;
-	/** The players (entity ids) with the PvP setting on, as the server last said (round 36). */
 	private static volatile Set<Integer> pvpOn = Set.of();
 	private static String stateSent = "";
 	private static int stateTicks;
 	private static boolean warned;
-	/** What ULTRAKILL was last told: whether its shots go to the others ({"t":"fxshare"}), and when it's told again. */
 	private static boolean shareSent;
 	private static int shareTicks;
 
 	private ServerLink() {
 	}
 
-	/** At start-up (UKPassthroughClient). */
 	static void register() {
-		ClientPlayNetworking.registerGlobalReceiver(ModNet.ToClient.TYPE, (payload, context) -> receive(payload.json()));
+		ClientPlayNetworking.registerGlobalReceiver(TO_CLIENT_ID, (client, handler, buf, responseSender) -> {
+			String json = buf.readUtf(ModNet.LONGEST);
+			client.execute(() -> receive(json));
+		});
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, minecraft) -> {
 			serverProtocol = 0;
 			pvp = false;
@@ -64,16 +54,14 @@ public final class ServerLink {
 		});
 	}
 
-	/** Whether the server has the mod (it can take this client's messages). */
 	static boolean modded() {
 		try {
-			return ClientPlayNetworking.canSend(ModNet.ToServer.TYPE);
+			return ClientPlayNetworking.canSend(TO_SERVER_ID);
 		} catch (RuntimeException e) {
 			return false;
 		}
 	}
 
-	/** A message for the server (any thread); dropped if there's none, or it hasn't the mod. */
 	static void send(final JsonObject message) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.getConnection() == null || !modded()) {
@@ -82,42 +70,32 @@ public final class ServerLink {
 
 		String json = message.toString();
 		if (json.length() > ModNet.LONGEST) {
-			// the server couldn't take it: sent, it would cost this player the connection
 			UKPassthrough.LOG.warn("a {} message of {} characters is too long for the server: left out", message.get("t"), json.length());
 			return;
 		}
 
-		ClientPlayNetworking.send(new ModNet.ToServer(json));
+		FriendlyByteBuf buf = PacketByteBufs.create();
+		buf.writeUtf(json, ModNet.LONGEST);
+		ClientPlayNetworking.send(TO_SERVER_ID, buf);
 	}
 
-	/** Whether players may hurt each other on this server, as it last said. */
 	static boolean pvp() {
 		return pvp;
 	}
 
-	/**
-	 * Whether this player and player {@code id} may hurt each other (round 36): the server allows it, and both have the PvP setting on
-	 * (this one's own as it is now, the other's as the server last said).
-	 */
 	static boolean pvpWith(final int id) {
 		return pvp && ModSettings.get().pvp && pvpOn.contains(id);
 	}
 
-	/** How many players are on this server, as it last said. */
 	static int players() {
 		return players;
 	}
 
-	/**
-	 * Whether this is a server without the mod: in a world, for 3 s or more (the server says which of the mod's messages it takes as the
-	 * player joins), and it takes none.
-	 */
 	static boolean withoutMod() {
 		Minecraft minecraft = Minecraft.getInstance();
 		return minecraft.getConnection() != null && minecraft.player != null && minecraft.player.tickCount > 60 && !modded();
 	}
 
-	/** For the status line: "" on a server with the mod (or none), else why V1 can't reach the world. */
 	static String status() {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.getConnection() == null || minecraft.player == null) {
@@ -164,7 +142,6 @@ public final class ServerLink {
 				case "others" -> Others.onOthers(m);
 				case "ghosts" -> UkEnemies.onGhosts(m);
 				case "fx" -> link.send(m);
-				// round 36: which of this ULTRAKILL's enemies another V1 is fighting, and enemies handed from one player's ULTRAKILL to another's
 				case "watched" -> link.send(m);
 				case "release", "adopt" -> {
 					link.send(m);
@@ -201,11 +178,6 @@ public final class ServerLink {
 		}
 	}
 
-	/**
-	 * {"t":"fx",...} from ULTRAKILL (round 35c): what flew and went off there lately, for the other players near this one (the server passes
-	 * it on to them, server.ServerShots). In as many messages as it takes to stay under the server's limit; nothing while this player is
-	 * alone on the world.
-	 */
 	static void sendShots(final JsonObject m) {
 		if (players <= 1) {
 			return;
@@ -246,9 +218,7 @@ public final class ServerLink {
 		}
 	}
 
-	/** Every client tick: what the server should know of this V1. */
 	static void tick(final Minecraft minecraft) {
-		// ULTRAKILL shares its shots only while there are others to see them (round 35c)
 		boolean share = minecraft.getConnection() != null && modded() && players > 1;
 		if (share != shareSent || ++shareTicks >= STATE_EVERY) {
 			shareSent = share;
@@ -269,8 +239,8 @@ public final class ServerLink {
 		state.addProperty("t", "state");
 		state.addProperty("v1", driving);
 		state.addProperty("dead", Respawn.dead);
-		state.addProperty("windup", Math.clamp(v.windupTicks, 0, 40));
-		state.addProperty("reach", Math.clamp(v.mobReach, 0.0, 2.0));
+		state.addProperty("windup", Math.max(0, Math.min(v.windupTicks, 40)));
+		state.addProperty("reach", Math.max(0.0, Math.min(v.mobReach, 2.0)));
 		state.addProperty("prog", v.progression);
 		state.addProperty("pxp", Math.max(0, v.pPerXp));
 		state.addProperty("pvp", v.pvp);
