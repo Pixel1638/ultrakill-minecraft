@@ -10,28 +10,12 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import net.minecraft.client.CloudStatus;
-import net.minecraft.client.GraphicsPreset;
+import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
-import net.minecraft.server.level.ParticleStatus;
+import net.minecraft.client.ParticleStatus;
 
-/**
- * Potato mode's side in Minecraft (round 25, the user's request: "a performance setting changing graphics options for both
- * minecraft and ultrakill ... whenever potato mode is turned off it will revert back to whatever settings the player had
- * previously"; they asked for two, potato mode and super potato mode). Minecraft's own options are changed (only ever lowered:
- * an option already below what potato mode wants stays), and each one's value before and after is kept with the settings
- * ({@link ModSettings.Values#potatoBefore}, saved at once), so the change outlives a restart or a crash. Turned off, each goes
- * back to what it was, unless the player has changed it since (then theirs stays). The graphics preset becomes "Custom" when an
- * option changes, as in the video settings, and goes back too. ULTRAKILL's side is uk/src/Settings.cs. Client thread.
- * <ul>
- * <li>Potato mode: what's barely seen. Render distance at most 10 and simulation distance 8, entities drawn at most as far as
- * normal, fast clouds over 64 blocks, fewer particles, no entity shadows, no improved transparency (Fabulous), biome blend 1,
- * rain and snow over 5 blocks.</li>
- * <li>Super potato mode: render distance at most 6 and simulation distance 5, entities drawn three quarters as far, no clouds,
- * minimal particles, no smooth lighting, fast leaves, no biome blend, rain and snow over 3 blocks, besides the above.</li>
- * </ul>
- */
 final class Potato {
 	static final int OFF = 0;
 	static final int LIGHT = 1;
@@ -45,17 +29,13 @@ final class Potato {
 		new Option<>("simulationDistance", Options::simulationDistance, v -> Math.min(v, 8), v -> Math.min(v, 5)),
 		new Option<>("entityDistanceScaling", Options::entityDistanceScaling, v -> Math.min(v, 1.0), v -> Math.min(v, 0.75)),
 		new Option<>("cloudStatus", Options::cloudStatus, v -> v == CloudStatus.FANCY ? CloudStatus.FAST : v, v -> CloudStatus.OFF),
-		new Option<>("cloudRange", Options::cloudRange, v -> Math.min(v, 64), v -> Math.min(v, 64)),
 		new Option<>("particles", Options::particles, v -> v == ParticleStatus.ALL ? ParticleStatus.DECREASED : v, v -> ParticleStatus.MINIMAL),
 		new Option<>("entityShadows", Options::entityShadows, v -> false, v -> false),
-		new Option<>("improvedTransparency", Options::improvedTransparency, v -> false, v -> false),
 		new Option<>("biomeBlendRadius", Options::biomeBlendRadius, v -> Math.min(v, 1), v -> 0),
-		new Option<>("weatherRadius", Options::weatherRadius, v -> Math.min(v, 5), v -> Math.min(v, 3)),
-		new Option<>("ambientOcclusion", Options::ambientOcclusion, v -> v, v -> false),
-		new Option<>("cutoutLeaves", Options::cutoutLeaves, v -> v, v -> false)
+		new Option<>("ambientOcclusion", Options::ambientOcclusion, v -> v, v -> false)
 	);
 
-	private static final String PRESET = "graphicsPreset";
+	private static final String PRESET = "graphicsMode";
 
 	private Potato() {
 	}
@@ -64,31 +44,36 @@ final class Potato {
 		return level == SUPER ? "super" : level == LIGHT ? "on" : "off";
 	}
 
-	/** The options potato mode touches, as they are now (for the log and the dev demo). */
 	static String describe(final Options options) {
 		StringBuilder sb = new StringBuilder();
 		for (Option<?> o : OPTIONS) {
 			sb.append(o.name()).append('=').append(encode(o.option().apply(options))).append(' ');
 		}
 
-		return sb.append(PRESET).append('=').append(encode(options.graphicsPreset())).toString();
+		return sb.append(PRESET).append('=').append(encode(options.graphicsMode())).toString();
 	}
 
-	/** From potato mode {@code values.potato} to {@code level}: Minecraft's options back as they were, then lowered again for the new level. */
 	static void change(final ModSettings.Values values, final int level) {
 		Options options = Minecraft.getInstance().options;
 		int restored = restore(options, values);
 		int lowered = 0;
 		if (level != OFF) {
-			JsonElement preset = encode(options.graphicsPreset());
+			JsonElement preset = encode(options.graphicsMode());
 			for (Option<?> o : OPTIONS) {
 				lowered += lower(options, o, level, values);
 			}
 
+			if (level == SUPER && options.graphicsMode().get() == GraphicsStatus.FABULOUS) {
+				options.graphicsMode().set(GraphicsStatus.FAST);
+				lowered++;
+			} else if (level == LIGHT && options.graphicsMode().get() == GraphicsStatus.FABULOUS) {
+				options.graphicsMode().set(GraphicsStatus.FANCY);
+				lowered++;
+			}
+
 			if (lowered > 0) {
-				// changing an option made the preset "Custom" (Options.setGraphicsPresetToCustom): it goes back with them
 				values.potatoBefore.put(PRESET, preset);
-				values.potatoSet.put(PRESET, encode(options.graphicsPreset()));
+				values.potatoSet.put(PRESET, encode(options.graphicsMode()));
 			}
 		}
 
@@ -112,7 +97,6 @@ final class Potato {
 		return 1;
 	}
 
-	/** Each option potato mode changed back to its old value, if it's still what potato mode set (the player may have changed it). */
 	private static int restore(final Options options, final ModSettings.Values values) {
 		int n = 0, changed = 0;
 		for (Option<?> o : OPTIONS) {
@@ -120,10 +104,8 @@ final class Potato {
 			n += restore(o.option().apply(options), o.name(), values) ? 1 : 0;
 		}
 
-		// the preset last, and only if every option came back: setting a real preset applies it (its options are what they were
-		// with it anyway), which would undo one the player changed meanwhile (then "Custom" is right)
 		if (n == changed) {
-			restore(options.graphicsPreset(), PRESET, values);
+			restore(options.graphicsMode(), PRESET, values);
 		}
 		values.potatoBefore.clear();
 		values.potatoSet.clear();
@@ -138,11 +120,6 @@ final class Potato {
 
 		Optional<T> old = option.codec().parse(JsonOps.INSTANCE, before.get(name)).result();
 		if (old.isEmpty()) {
-			return false;
-		}
-
-		if (option.get() instanceof GraphicsPreset && old.get() == GraphicsPreset.CUSTOM) {
-			// already Custom, and setting it again would change nothing
 			return false;
 		}
 
