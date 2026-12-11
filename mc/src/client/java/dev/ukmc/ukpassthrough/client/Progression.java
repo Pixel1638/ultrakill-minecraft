@@ -126,7 +126,7 @@ final class Progression {
 		}
 
 		if (shown > 0L && minecraft.player != null) {
-			minecraft.player.sendOverlayMessage(Component.literal(String.format(Locale.ROOT, "+%,d ", shown)).append(Component.literal("P").withStyle(ChatFormatting.RED))
+			minecraft.player.displayClientMessage(Component.literal(String.format(Locale.ROOT, "+%d ", shown)).append(Component.literal("P").withStyle(ChatFormatting.RED)), true);
 				.append(Component.literal(String.format(Locale.ROOT, "  (%,d P)", p())).withStyle(ChatFormatting.GRAY)));
 		}
 	}
