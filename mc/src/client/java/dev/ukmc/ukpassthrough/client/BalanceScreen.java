@@ -92,7 +92,7 @@ final class BalanceScreen extends OptionsSubScreen {
 		double scroll = this.list == null ? 0.0 : this.list.getScrollAmount();
 		this.minecraft.gui.setScreen(new ConfirmScreen(yes -> {
 			if (yes) {
-				private void confirmReset() {
+				}private void confirmReset() {
     this.minecraft.setScreen(new ConfirmScreen(yes -> {
         if (yes) {
             ModSettings.reset();
