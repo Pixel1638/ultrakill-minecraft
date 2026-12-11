@@ -87,7 +87,7 @@ final class BlockTraits {
 			flags |= SHATTERS;
 		}
 
-		Trait t = new Trait(Math.round(block.getFriction() * 1000.0F), speed, hundredths(block.getJumpFactor()), hundredths(block.getBounceRestitution()), stuckH, stuckV, flags);
+		Trait t = new Trait(Math.round(block.getFriction() * 1000.0F), speed, hundredths(block.getJumpFactor()), (block instanceof net.minecraft.world.level.block.SlimeBlock ? 100 : (block instanceof net.minecraft.world.level.block.BedBlock ? 66 : 0)), stuckH, stuckV, flags);
 		return t.equals(NONE) ? NONE : t;
 	}
 
