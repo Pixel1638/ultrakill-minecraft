@@ -391,8 +391,8 @@ final class DevSync {
 
 	private static void shot(final Minecraft minecraft, final String label) {
 		log("shot " + label);
-		minecraft.keyboardHandler.keyPress(minecraft.getWindow().handle(), InputConstants.PRESS, new net.minecraft.client.input.KeyEvent(InputConstants.KEY_F2, 0, 0));
-		minecraft.keyboardHandler.keyPress(minecraft.getWindow().handle(), InputConstants.RELEASE, new net.minecraft.client.input.KeyEvent(InputConstants.KEY_F2, 0, 0));
+		minecraft.keyboardHandler.keyPress(minecraft.getWindow().getWindow(), InputConstants.KEY_F2, 0, InputConstants.PRESS, 0);
+		minecraft.keyboardHandler.keyPress(minecraft.getWindow().getWindow(), InputConstants.RELEASE, new net.minecraft.client.input.KeyEvent(InputConstants.KEY_F2, 0, 0));
 	}
 
 	private static void command(final IntegratedServer server, final String command) {
