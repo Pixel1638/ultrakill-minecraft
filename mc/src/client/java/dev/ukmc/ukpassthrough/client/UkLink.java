@@ -14,32 +14,19 @@ import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
 
-/**
- * The link to ULTRAKILL: a WebSocket server on 127.0.0.1 (port 25600, or -Dukpassthrough.port) that the
- * BepInEx plugin connects to. JSON text messages, each with a type "t":
- * <ul>
- * <li>{"t":"hello","v":1,"side":"minecraft"|"ultrakill",...}: sent by each side when the link opens</li>
- * <li>{"t":"ping","id":n,"ts":sender clock} / {"t":"pong","id":n,"ts":echoed}: once a second each way</li>
- * <li>{"t":"say","text":"..."}: shown to the player on the other side (the stage 1 test)</li>
- * </ul>
- * The link counts as lost after 3 seconds without any message.
- */
 public final class UkLink extends WebSocketServer {
 	public static final int PROTOCOL = 35;
 	private static final long TIMEOUT_NANOS = 3_000_000_000L;
 	private static final long PING_EVERY_NANOS = 1_000_000_000L;
 	private static UkLink instance;
 
-	/** The ULTRAKILL plugin's connection (the last one that said hello as "ultrakill"). */
 	private volatile WebSocket peer;
 	private volatile String peerInfo = "";
 	private volatile long lastHeardNanos;
 	private volatile double rttMillis = -1.0;
-	/** Counts ULTRAKILL connections, so the block stream knows when to start over. */
 	private volatile int generation;
 	private long nextPingNanos;
 	private final AtomicInteger pingIds = new AtomicInteger();
-	/** Pings sent by /uk ping, waiting for their pong. */
 	private final Map<Integer, DoubleConsumer> waiting = new ConcurrentHashMap<>();
 
 	private UkLink(final int port) {
@@ -75,7 +62,6 @@ public final class UkLink extends WebSocketServer {
 		return this.generation;
 	}
 
-	/** Sends a JSON message to ULTRAKILL; dropped when it isn't connected. */
 	public void send(final JsonObject message) {
 		WebSocket p = this.peer;
 		if (p != null && p.isOpen()) {
@@ -83,7 +69,6 @@ public final class UkLink extends WebSocketServer {
 		}
 	}
 
-	/** Sends a binary message (blocks) to ULTRAKILL; dropped when it isn't connected. */
 	public void sendBinary(final byte[] message) {
 		WebSocket p = this.peer;
 		if (p != null && p.isOpen()) {
@@ -91,7 +76,6 @@ public final class UkLink extends WebSocketServer {
 		}
 	}
 
-	/** Pings ULTRAKILL; {@code answer} gets the round trip in ms on the client thread, or -1 after 2 s without a reply. */
 	public void ping(final DoubleConsumer answer) {
 		int id = this.pingIds.incrementAndGet();
 		if (answer != null) {
@@ -116,7 +100,6 @@ public final class UkLink extends WebSocketServer {
 		this.send(m);
 	}
 
-	/** Client thread, every tick: a ping once a second, and drop a peer that has gone quiet. */
 	void tick() {
 		long now = System.nanoTime();
 		WebSocket p = this.peer;
@@ -148,7 +131,7 @@ public final class UkLink extends WebSocketServer {
 		hello.addProperty("v", PROTOCOL);
 		hello.addProperty("side", "minecraft");
 		hello.addProperty("mod", UKPassthrough.VERSION);
-		hello.addProperty("mc", net.minecraft.SharedConstants.getCurrentVersion().name());
+		hello.addProperty("mc", net.minecraft.SharedConstants.getCurrentVersion().getName());
 		hello.addProperty("pid", ProcessHandle.current().pid());
 		conn.send(hello.toString());
 	}
@@ -224,7 +207,6 @@ public final class UkLink extends WebSocketServer {
 				case "spend" -> Progression.onSpend(m);
 				case "mypose" -> Others.onMyPose(m);
 				case "drawing" -> Others.onDrawing(m);
-				// round 37: ULTRAKILL's enemies' hits on the V1 standing in for Steve, and his parries, are his in Minecraft
 				case "stevehurt", "steveparried" -> ServerLink.send(m);
 				case "fx" -> ServerLink.sendShots(m);
 				default -> UKPassthrough.LOG.debug("unhandled message {}", m.get("t"));
@@ -272,9 +254,12 @@ public final class UkLink extends WebSocketServer {
 		return m;
 	}
 
-	/** A line in the chat, from any thread. */
 	static void chat(final String text) {
 		Minecraft minecraft = Minecraft.getInstance();
-		minecraft.execute(() -> minecraft.gui.hud.getChat().addClientSystemMessage(Component.literal(text)));
+		minecraft.execute(() -> {
+			if (minecraft.gui != null) {
+				minecraft.gui.getChat().addMessage(Component.literal(text));
+			}
+		});
 	}
 }
