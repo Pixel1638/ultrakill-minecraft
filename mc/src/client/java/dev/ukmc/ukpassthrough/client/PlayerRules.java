@@ -33,7 +33,7 @@ public final class PlayerRules {
 		}
 
 		MobEffectInstance levitation = p.getEffect(MobEffects.LEVITATION);
-		int soulSpeed = EnchantmentHelper.getSoulSpeed(p);
+		int soulSpeed = net.minecraft.world.item.enchantment.EnchantmentHelper.getEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.SOUL_SPEED, p);
 		double eff = soulSpeed > 0 ? Math.min(1.0, soulSpeed * 0.35) : 0.0;
 
 		JsonObject m = UkLink.type("body");
