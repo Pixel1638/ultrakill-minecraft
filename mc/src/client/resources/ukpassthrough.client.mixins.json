@@ -2,6 +2,29 @@
 	"required": true,
 	"package": "dev.ukmc.ukpassthrough.client.mixin",
 	"compatibilityLevel": "JAVA_17",
-	"client": ["AbstractContainerScreenAccessor", "AbstractContainerScreenMixin", "BossHealthOverlayAccessor", "CameraMixin", "ChunkSectionsToRenderInvoker", "ClientLevelMixin", "ClientPacketListenerMixin", "CreativeModeInventoryScreenInvoker", "EntityRenderDispatcherMixin", "GameRendererMixin", "GuiGraphicsExtractorAccessor", "GuiMixin", "InventoryScreenMixin", "ItemStackRenderStateAccessor", "KeyboardHandlerMixin", "KeyMappingAccessor", "LayerRenderStateAccessor", "LevelRendererMixin", "LivingEntityRendererMixin", "LivingEntityRenderStateMixin", "LocalPlayerMixin", "MinecraftMixin", "MouseHandlerAccessor", "MouseHandlerMixin", "RenderPipelinesAccessor", "SpriteContentsAccessor", "ToastManagerMixin"],
+	"client": [
+		"AbstractContainerScreenAccessor",
+		"AbstractContainerScreenMixin",
+		"BossHealthOverlayAccessor",
+		"CameraMixin",
+		"ClientLevelMixin",
+		"ClientPacketListenerMixin",
+		"CreativeModeInventoryScreenInvoker",
+		"EntityRenderDispatcherMixin",
+		"GameRendererMixin",
+		"GuiMixin",
+		"InventoryScreenMixin",
+		"KeyboardHandlerMixin",
+		"KeyMappingAccessor",
+		"LevelRendererMixin",
+		"LivingEntityRendererMixin",
+		"LocalPlayerMixin",
+		"MinecraftMixin",
+		"MouseHandlerAccessor",
+		"MouseHandlerMixin",
+		"SpriteContentsAccessor",
+		"ToastManagerMixin"
+	],
 	"injectors": { "defaultRequire": 1 }
 }
+
