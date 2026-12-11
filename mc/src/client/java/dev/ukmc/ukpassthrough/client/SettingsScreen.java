@@ -9,7 +9,6 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
-import net.minecraft.client.Options;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -62,7 +61,7 @@ final class SettingsScreen extends OptionsSubScreen {
 			last.setY(y + 24);
 		}
 
-		widgets.add(Button.builder(Component.translatable(KEY + "title"), b -> minecraft.gui.setScreen(new SettingsScreen(pause)))
+		widgets.add(Button.builder(Component.translatable(KEY + "title"), b -> minecraft.setScreen(new SettingsScreen(pause)))
 			.bounds(x, y, last != null ? last.getWidth() : FULL_WIDTH, 20).build());
 	}
 
@@ -114,14 +113,16 @@ final class SettingsScreen extends OptionsSubScreen {
 		this.addWidget(this.list);
 
 		int topY = 6;
-		this.openUltrakill.setBounds(this.width / 2 - 155, topY, 100, 20);
+		this.openUltrakill.setX(this.width / 2 - 155);
+		this.openUltrakill.setY(topY);
+		this.openUltrakill.setWidth(100);
 		this.addRenderableWidget(this.openUltrakill);
 
-		this.addRenderableWidget(Button.builder(Component.translatable(KEY + "controls"), b -> this.minecraft.gui.setScreen(new ControlsScreen(this)))
+		this.addRenderableWidget(Button.builder(Component.translatable(KEY + "controls"), b -> this.minecraft.setScreen(new ControlsScreen(this)))
 			.bounds(this.width / 2 - 50, topY, 100, 20)
 			.tooltip(Tooltip.create(Component.translatable(KEY + "controls.tooltip"))).build());
 
-		this.addRenderableWidget(Button.builder(Component.translatable(KEY + "balance"), b -> this.minecraft.gui.setScreen(new BalanceScreen(this)))
+		this.addRenderableWidget(Button.builder(Component.translatable(KEY + "balance"), b -> this.minecraft.setScreen(new BalanceScreen(this)))
 			.bounds(this.width / 2 + 55, topY, 100, 20)
 			.tooltip(Tooltip.create(Component.translatable(KEY + "balance.tooltip"))).build());
 
@@ -153,7 +154,10 @@ final class SettingsScreen extends OptionsSubScreen {
 
 	@Override
 	public void render(final GuiGraphics graphics, final int mouseX, final int mouseY, final float partialTick) {
-		this.basicListRender(graphics, this.list, mouseX, mouseY, partialTick);
+		this.renderBackground(graphics);
+		this.list.render(graphics, mouseX, mouseY, partialTick);
+		graphics.drawCenteredString(this.font, this.title, this.width / 2, 12, 0xFFFFFF);
+		super.render(graphics, mouseX, mouseY, partialTick);
 	}
 
 	void scroll(final double amount) {
@@ -191,7 +195,7 @@ final class SettingsScreen extends OptionsSubScreen {
 	private void reopen() {
 		SettingsScreen next = new SettingsScreen(this.lastScreen);
 		next.startScroll = this.list == null ? 0.0 : this.list.getScrollAmount();
-		this.minecraft.gui.setScreen(next);
+		this.minecraft.setScreen(next);
 	}
 
 	@Override
@@ -228,22 +232,22 @@ final class SettingsScreen extends OptionsSubScreen {
 	}
 
 	private void openTerminal() {
-		this.minecraft.gui.setScreen(null);
+		this.minecraft.setScreen(null);
 		UkLink.get().send(UkLink.type("terminal"));
 		UKPassthrough.LOG.info("settings: ULTRAKILL's shop terminal asked for");
 	}
 
-	private void openUltrakill() {
-		this.minecraft.gui.setScreen(null);
-		UkLink.get().send(UkLink.type("ukoptions"));
+private void openUltrakill() {
+this.minecraft.setScreen(null);
+UkLink.get().send(UkLink.type("ukoptions"));
 UKPassthrough.LOG.info("settings: ULTRAKILL's own settings asked for");
 }
 private void confirmReset() {
-this.minecraft.gui.setScreen(new ConfirmScreen(yes -> {
+this.minecraft.setScreen(new ConfirmScreen(yes -> {
 if (yes) {
 ModSettings.reset();
 }
-this.minecraft.gui.setScreen(new SettingsScreen(this.lastScreen));
+this.minecraft.setScreen(new SettingsScreen(this.lastScreen));
 }, Component.translatable(KEY + "reset.question"), Component.translatable(KEY + "reset.detail")));
 }
 private OptionInstance ukOption(final String name, final String key, final int min, final int max, final double scale, final IntFunction label) {
@@ -263,7 +267,8 @@ ModSettings.changed();
 }
 static OptionInstance slider(final String key, final int min, final int max, final int value, final IntFunction label, final IntConsumer set) {
 return new OptionInstance<>(KEY + key, OptionInstance.cachedConstantTooltip(Component.translatable(KEY + key + ".tooltip")),
-(caption, n) -> Options.genericValueLabel(caption, Component.literal(label.apply(n))), new OptionInstance.IntRange(min, max),
+(caption, n) -> Component.translatable("options.generic_value", caption, Component.literal(label.apply(n))),
+new OptionInstance.IntRange(min, max),
 Mth.clamp(value, min, max), n -> {
 set.accept(n);
 ModSettings.changed();
