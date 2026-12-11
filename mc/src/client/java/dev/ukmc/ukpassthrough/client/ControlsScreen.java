@@ -141,13 +141,13 @@ final class ControlsScreen extends Screen {
 		if (keysVersion != this.builtVersion) {
 			ControlsScreen next = new ControlsScreen(this.lastScreen);
 			next.asked = true;
-			this.minecraft.gui.setScreen(next);
+			this.minecraft.setScreen(next);
 		}
 	}
 
 	@Override
 	public void onClose() {
-		this.minecraft.gui.setScreen(this.lastScreen);
+		this.minecraft.setScreen(this.lastScreen);
 	}
 
 	private static String uk(final String action, final boolean known) {
