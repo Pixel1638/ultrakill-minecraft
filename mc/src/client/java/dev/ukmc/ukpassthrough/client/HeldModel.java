@@ -60,7 +60,7 @@ final class HeldModel {
 				sprites.add(s);
 				return sprites.size() - 1;
 			});
-			int tint = quad.isTinted() ? Minecraft.getInstance().getItemColors().getColor(stack, quad.getTintIndex()) : -1;
+			int tint = quad.isTinted() ? Minecraft.getInstance().getBlockColors().getColor(net.minecraft.world.level.block.Block.byItem(stack.getItem()).defaultBlockState(), null, null, quad.getTintIndex()) : -1;
 			JsonArray a = new JsonArray();
 			a.add(tex);
 			a.add(quad.getDirection().ordinal());
