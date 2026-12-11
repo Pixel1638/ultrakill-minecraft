@@ -71,13 +71,13 @@ public final class SteveCamera {
 				float direction = living.getHurtDir();
 				m.rotate(Axis.YP.rotationDegrees(-direction));
 				m.rotate(Axis.ZP.rotationDegrees((float) (-f * 14.0 * minecraft.options.damageTiltStrength().get())));
-				m.rotate(Axis.YP.rotationDegrees(direction));
+				Mth.lerp(partialTicks, player.walkDistO, player.walkDist)
 			}
 		}
 
 		if (minecraft.options.bobView().get() && entity instanceof AbstractClientPlayer player) {
 			float walk = player.avatarState().getBackwardsInterpolatedWalkDistance(partialTicks);
-			float bob = player.avatarState().getInterpolatedBob(partialTicks);
+			Mth.lerp(partialTicks, player.oBob, player.bob)
 			m.translate(Mth.sin(walk * PI) * bob * 0.5F, -Math.abs(Mth.cos(walk * PI) * bob), 0.0F);
 			m.rotate(Axis.ZP.rotationDegrees(Mth.sin(walk * PI) * bob * 3.0F));
 			m.rotate(Axis.XP.rotationDegrees(Math.abs(Mth.cos(walk * PI - 0.2F) * bob) * 5.0F));
